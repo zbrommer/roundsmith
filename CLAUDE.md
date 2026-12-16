@@ -7,7 +7,7 @@ This file is the index: the rules every change keeps, how work is verified, and 
 ## App identity
 - App Store name: **Roundsmith: Workout Builder**. Subtitle: "Custom interval timer & voice". Name under the icon: **Roundsmith**.
 - Bundle ID `com.roundsmith.app`. Free, no in-app purchases. Minimum iOS 18. Repo `zbrommer/roundsmith` (public).
-- App Store app id: not set (the owner creates the app record; add the id here when it exists).
+- App Store app id `6848250402` (https://appstoreconnect.apple.com/apps/6848250402/distribution). SKU `roundsmith`.
 - The name, subtitle and icon are the brand: a change to any of them is the owner's decision.
 
 ## Setup that shapes every task
