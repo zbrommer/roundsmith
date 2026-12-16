@@ -63,7 +63,7 @@ Both are written by the first build card (S0/S1). Until a doc exists, the card's
 ## How a change is verified
 There is no browser QA here. Three layers replace it:
 1. **Unit tests** in `Core/` (model, step expansion, timer math, skip and back, background recovery) on every PR.
-2. **App build and UI tests** on a Mac runner when a PR touches `App/`: the app compiles, UI tests drive it in the Simulator, and screenshots are uploaded as an artifact the chief and the reviewer read.
+2. **App build, unit tests and UI tests** on a Mac runner when a PR touches `App/`, `Core/` or `.github/workflows/`: the app compiles, UI tests drive it in the Simulator, and screenshots are uploaded as the artifact `app-test-results` the chief and the reviewer read.
 3. **The owner's device check** on TestFlight for what only a phone shows: audio ducking, locked-screen cues, haptics, the screen staying awake. Each build comes with a short numbered list of what to try.
 
 ## How work runs

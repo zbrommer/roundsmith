@@ -1,0 +1,106 @@
+# Builds the app on a GitHub Mac, signs it and uploads it to App Store Connect / TestFlight.
+# Run it by hand: Actions -> "iOS build" -> Run workflow (or `gh workflow run ios.yml -f version=1.0.0`).
+# It is the only workflow that reads the signing values the owner stores in the repository settings:
+# APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY (the text of the App Store Connect API key file).
+# Detail: docs/ci-and-release.md.
+name: iOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: App version shown in the App Store (like 1.0.0)
+        default: "1.0.0"
+
+permissions:
+  contents: read
+
+# Release builds run one at a time and are never cancelled; a second run waits for the first.
+concurrency:
+  group: ios-mac
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      XCODE: "27.2"
+      XCODE_BUILD: "27B52"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # Pinned toolchain: exactly Xcode $XCODE with build id $XCODE_BUILD (that rejects a beta or RC, which
+      # has another id), and the iOS SDK it ships. No fallback: the step fails when that Xcode is not on the
+      # image, reports another version or build id, or its iOS SDK is below 27 (App Store uploads need the
+      # iOS 27 SDK from April 2027). tools/check.py keeps this pin equal to pr-check.yml's.
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          [ -d "/Applications/Xcode_${XCODE}.app" ] || { echo "::error::Xcode $XCODE is not on this image; installed:"; ls -d /Applications/Xcode* || true; exit 1; }
+          sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
+          V=$(xcodebuild -version)
+          echo "$V"
+          VER=$(printf '%s\n' "$V" | sed -n 's/^Xcode \([0-9][0-9.]*\)$/\1/p')
+          BID=$(printf '%s\n' "$V" | sed -n 's/^Build version \([0-9A-Za-z]*\)$/\1/p')
+          [ "$VER" = "$XCODE" ] || { echo "::error::xcodebuild -version says Xcode '$VER', not the pinned $XCODE"; exit 1; }
+          [ "$BID" = "$XCODE_BUILD" ] || { echo "::error::Xcode $VER build '$BID' is not the pinned build $XCODE_BUILD"; exit 1; }
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "Xcode $VER ($BID), iphoneos SDK $SDK, $RUNNER_ARCH" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "${SDK%%.*}" -ge 27 ] || { echo "::error::iOS SDK $SDK is below 27"; exit 1; }
+      # The same check as pr-check, on the commit being released: repo rules and the Core tests.
+      - name: Check
+        env:
+          CHECK_REQUIRE_SWIFT: "1"
+        run: python3 tools/check.py
+      # Archive without signing. Signing happens in the export step below, where Xcode creates the
+      # distribution certificate and profile with the API key (no Mac or device is needed for that).
+      # Build number: run number x 10 + attempt, so "Re-run" uploads a new number too (App Store Connect
+      # rejects a repeated one).
+      - name: Archive
+        env:
+          APP_VERSION: ${{ inputs.version }}
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$APP_VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::version must look like 1.2.3"; exit 1; }
+          [ -n "$TEAM" ] || { echo "::error::APPLE_TEAM_ID is not set in the repository settings"; exit 1; }
+          BUILD=$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))
+          echo "Version $APP_VERSION, build number $BUILD" | tee -a "$GITHUB_STEP_SUMMARY"
+          xcodebuild archive -project App/Roundsmith.xcodeproj -scheme Roundsmith -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Roundsmith.xcarchive" \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            TARGETED_DEVICE_FAMILY=1 DEVELOPMENT_TEAM="$TEAM" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      # A good sign and upload takes a few minutes; a hung one fails here after 15 instead of holding the
+      # Mac for the whole job. Re-run the job then: the build number goes up with the attempt.
+      # The key file is written to the one-use runner's temp folder and removed when the step ends.
+      - name: Sign and upload to App Store Connect
+        timeout-minutes: 15
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEY_ID" ] && [ -n "$ISSUER" ] && [ -n "$ASC_KEY" ] || { echo "::error::ASC_KEY_ID, ASC_ISSUER_ID or ASC_KEY is not set in the repository settings"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/keys"
+          trap 'rm -f "$RUNNER_TEMP/keys/AuthKey.p8"' EXIT
+          ( umask 077; printf '%s\n' "$ASC_KEY" > "$RUNNER_TEMP/keys/AuthKey.p8" )
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Roundsmith.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey.p8" \
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
