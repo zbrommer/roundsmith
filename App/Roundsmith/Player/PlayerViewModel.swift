@@ -80,6 +80,10 @@ final class PlayerViewModel {
         await audio.prepare(phrases: phrases, settings: settings)
         timeout.cancel()
         isReady = true
+        // Started before the voice was ready: what is scheduled has beeps for names. Schedule again.
+        if engine.state.status == .running {
+            reschedule()
+        }
         publish()
     }
 

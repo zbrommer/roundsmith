@@ -29,7 +29,7 @@ nonisolated enum CueGraphError: Error {
 /// scheduled with no time at all, never with a past or negative sample time.
 @MainActor
 final class CueGraph {
-    enum Marker: Equatable {
+    nonisolated enum Marker: Sendable, Equatable {
         case duck
         case unduck
     }
@@ -66,7 +66,7 @@ final class CueGraph {
     private var markerBuffer: AVAudioPCMBuffer?
     private let log = Logger(subsystem: "com.roundsmith.app", category: "audio")
 
-    private struct BufferKey: Hashable {
+    private nonisolated struct BufferKey: Hashable {
         let sound: CueSound
         let limit: TimeInterval?
     }
