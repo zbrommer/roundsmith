@@ -20,7 +20,7 @@ nonisolated enum SpeechEvent: Sendable {
 /// `nonisolated`, because the synthesizer calls it off the main thread. The converter is kept inside a lock:
 /// buffers arrive on the synthesizer's thread, and the final flush comes from the main actor.
 nonisolated final class UtteranceCapture: Sendable {
-    private struct State {
+    private nonisolated struct State {
         var converter: AVAudioConverter?
         var sourceFormat: String?
         var done = false
@@ -57,7 +57,7 @@ nonisolated final class UtteranceCapture: Sendable {
         return []
     }
 
-    private enum Outcome {
+    private nonisolated enum Outcome {
         case samples([Float])
         case ignored
         case failed(String)
@@ -143,20 +143,38 @@ nonisolated final class UtteranceCapture: Sendable {
 }
 
 /// The synthesizer's delegate. `nonisolated`, because the synthesizer may call it off the main thread; it
-/// only passes "finished" on to whoever is listening.
+/// only passes "finished" on to whoever is listening, and only for the utterance being rendered: a late
+/// callback for an earlier utterance must not end the next one.
 nonisolated final class SpeechFinishRelay: NSObject, AVSpeechSynthesizerDelegate, Sendable {
-    private let listener = OSAllocatedUnfairLock<AsyncStream<SpeechEvent>.Continuation?>(initialState: nil)
+    private nonisolated struct Listener: Sendable {
+        let utterance: ObjectIdentifier
+        let continuation: AsyncStream<SpeechEvent>.Continuation
+    }
 
-    func attach(_ continuation: AsyncStream<SpeechEvent>.Continuation?) {
-        listener.withLock { $0 = continuation }
+    private let listener = OSAllocatedUnfairLock<Listener?>(initialState: nil)
+
+    func attach(_ continuation: AsyncStream<SpeechEvent>.Continuation, for utterance: AVSpeechUtterance) {
+        let next = Listener(utterance: ObjectIdentifier(utterance), continuation: continuation)
+        listener.withLock { $0 = next }
+    }
+
+    func detach() {
+        listener.withLock { $0 = nil }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        listener.withLock { $0 }?.yield(.finished)
+        finished(ObjectIdentifier(utterance))
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        listener.withLock { $0 }?.yield(.finished)
+        finished(ObjectIdentifier(utterance))
+    }
+
+    private func finished(_ utterance: ObjectIdentifier) {
+        let current = listener.withLock { $0 }
+        if let current, current.utterance == utterance {
+            current.continuation.yield(.finished)
+        }
     }
 }
 
@@ -197,11 +215,21 @@ final class SpeechRenderer {
         ([current] + preferred).first { $0.lowercased().hasPrefix("en") } ?? "en-US"
     }
 
-    func render(_ phrases: [String], voiceIdentifier: String?, sampleRate: Double) async -> SpeechRendering {
+    /// - Parameter isWanted: asked before each phrase; false stops the pass (a newer one replaced it).
+    func render(
+        _ phrases: [String],
+        voiceIdentifier: String?,
+        sampleRate: Double,
+        isWanted: () -> Bool = { true }
+    ) async -> SpeechRendering {
         var rendering = SpeechRendering(requested: phrases.count)
         guard !phrases.isEmpty else { return rendering }
         let voice = Self.voice(identifier: voiceIdentifier)
         for phrase in phrases {
+            guard isWanted() else {
+                rendering.problem = "replaced by a newer workout"
+                break
+            }
             let result = await renderOne(phrase, voice: voice, sampleRate: sampleRate)
             if rendering.sourceFormat == nil { rendering.sourceFormat = result.sourceFormat }
             if let problem = result.problem {
@@ -239,9 +267,9 @@ final class SpeechRenderer {
     private func renderOne(_ phrase: String, voice: AVSpeechSynthesisVoice?, sampleRate: Double) async -> One {
         let (stream, continuation) = AsyncStream<SpeechEvent>.makeStream()
         let capture = UtteranceCapture(sampleRate: sampleRate, continuation: continuation)
-        relay.attach(continuation)
         let utterance = AVSpeechUtterance(string: phrase)
         utterance.voice = voice
+        relay.attach(continuation, for: utterance)
         let timeout = Task {
             do {
                 try await Task.sleep(for: Self.utteranceTimeout)
@@ -269,7 +297,7 @@ final class SpeechRenderer {
             }
         }
         timeout.cancel()
-        relay.attach(nil)
+        relay.detach()
         one.samples += capture.finish()
         one.sourceFormat = capture.sourceFormat
         continuation.finish()

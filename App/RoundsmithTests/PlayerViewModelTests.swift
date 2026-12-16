@@ -372,6 +372,23 @@ struct PlayerViewModelTests {
         #expect(audio.prepared == ["Warm", "Go, a", "Easy", "Go, b", "Cool", "Workout complete"])
     }
 
+    @Test func aWorkoutStartedBeforeTheVoiceWasReadyIsScheduledAgainWhenItIs() async {
+        let model = makeModel()
+        model.start()
+        clock.advance(by: 4)
+        #expect(audio.schedules.count == 1)
+        await model.prepare()
+        #expect(audio.schedules.count == 2)
+        #expect(audio.schedules[1].immediate == nil)
+        #expect(audio.schedules[1].cues.first == Cue(at: after(7), sound: .countdownBeep(secondsLeft: 3)))
+    }
+
+    @Test func prepareOnAnIdleWorkoutSchedulesNothing() async {
+        let model = makeModel()
+        await model.prepare()
+        #expect(audio.calls.isEmpty)
+    }
+
     @Test func voiceOffSchedulesBeepsOnly() throws {
         let model = makeModel(settings: CueSettings(voice: false))
         model.start()

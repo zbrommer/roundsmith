@@ -34,6 +34,10 @@ final class CueAudioEngine: CuePlaying {
     /// True while the session's options include `.duckOthers`.
     private var ducked = false
     private var deadline: Task<Void, Never>?
+    /// Raised by every `prepare`. A rendering pass that is no longer the newest stops and its result is dropped.
+    private var prepareGeneration = 0
+    /// The newest rendering pass. The next one waits for it: the one synthesizer renders one pass at a time.
+    private var rendering: Task<SpeechRendering, Never>?
     private var observers: [any NSObjectProtocol] = []
     private let log = Logger(subsystem: "com.roundsmith.app", category: "audio")
 
@@ -44,6 +48,8 @@ final class CueAudioEngine: CuePlaying {
     // MARK: CuePlaying
 
     func prepare(phrases: [String], settings: CueSettings) async {
+        prepareGeneration += 1
+        let mine = prepareGeneration
         guard settings.voice, !phrases.isEmpty else {
             speechSamples = [:]
             graph?.setSpeech([:])
@@ -51,11 +57,23 @@ final class CueAudioEngine: CuePlaying {
             status.voiceIncomplete = false
             return
         }
-        let rendering = await speech.render(phrases, voiceIdentifier: settings.voiceIdentifier, sampleRate: CueGraph.sampleRate)
-        speechSamples = rendering.samples
-        graph?.setSpeech(rendering.samples)
-        status.voice = rendering.summary
-        status.voiceIncomplete = rendering.samples.count < rendering.requested
+        // A player that was closed while its voice rendered leaves a pass behind. It stops at its next
+        // phrase (it is no longer wanted); this pass starts only after it, and a pass that was replaced
+        // while it ran changes nothing.
+        let previous = rendering
+        let pass = Task {
+            _ = await previous?.value
+            return await self.speech.render(phrases, voiceIdentifier: settings.voiceIdentifier,
+                                            sampleRate: CueGraph.sampleRate,
+                                            isWanted: { self.prepareGeneration == mine })
+        }
+        rendering = pass
+        let result = await pass.value
+        guard mine == prepareGeneration else { return }
+        speechSamples = result.samples
+        graph?.setSpeech(result.samples)
+        status.voice = result.summary
+        status.voiceIncomplete = result.samples.count < result.requested
         onSignal?(.statusChanged)
     }
 
