@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+import posixpath
 import re
 import shutil
 import subprocess
@@ -57,7 +58,21 @@ NETWORK_SYMBOLS = (
 OTHER_SOURCE_SUFFIXES = (".m", ".mm", ".c", ".cc", ".cpp", ".h", ".hpp", ".s", ".metal")
 BACKGROUND_MODES = {"audio"}
 
-TEXT_SUFFIXES = (".yml", ".yaml", ".swift", ".pbxproj", ".xcprivacy", ".plist", ".resolved", ".entitlements")
+# The judge: the step that runs this file, written exactly like this in both workflows.
+CHECK_COMMAND = "python3 tools/check.py"
+CHECK_ENV = 'CHECK_REQUIRE_SWIFT: "1"'
+# What the `check` job of pr-check.yml may hold besides that step: nothing that could change the checkout
+# or the script before it is judged.
+CHECK_JOB_KEYS = {"runs-on", "timeout-minutes", "steps"}
+CHECK_JOB_COMMANDS = {"python3 --version", "swift --version"}
+CHECKOUT_WITH = ["persist-credentials: false"]
+WORKFLOW_KEYS = {"name", "on", "permissions", "concurrency", "jobs"}
+# The first step of every ios.yml job, exactly.
+MAIN_GUARD = ('[ "$GITHUB_REF" = "refs/heads/main" ] || '
+              '{ echo "::error::ios.yml builds releases from main only, not $GITHUB_REF"; exit 1; }')
+
+TEXT_SUFFIXES = (".yml", ".yaml", ".swift", ".pbxproj", ".xcprivacy", ".plist", ".resolved", ".entitlements",
+                 ".xcconfig")
 TEXT_NAMES = (".gitignore",)
 
 
@@ -143,7 +158,11 @@ def code_lines(text: str) -> list[tuple[int, str]]:
 
     A trailing `# comment` stays on the line: a `#` inside a quoted string is not a comment, so cutting
     there could hide the rest of the line from a rule. Rules that scan these lines therefore also see
-    trailing comments (keep words like `secrets` out of them, or put the comment on its own line)."""
+    trailing comments.
+
+    Only structure may be read through this (keys, triggers, permissions). A line that starts with `#` is a
+    comment at some indents and the content of a block scalar at others, so a rule that looks for
+    `${{ }}` or a secret reads every line of the file instead."""
     return [(number, line) for number, line in enumerate(text.splitlines(), 1)
             if line.strip() and not line.lstrip().startswith("#")]
 
@@ -248,6 +267,76 @@ def run_blocks(text: str) -> list[tuple[int, str]]:
     return blocks
 
 
+Field = tuple[str, list[str]]
+
+
+def fields(block: list[str]) -> dict[str, Field] | None:
+    """key -> (the text after its colon, the raw lines under it) for the mapping at the block's shallowest
+    indent. Lines under a key are kept as written, `#` lines included (in a block scalar they are content).
+    None when the block is not a plain mapping this reader understands (a quoted key, a repeated key, a
+    line that is not `key: value`); rules treat None as a failure."""
+    code = [line for line in block if line.strip() and not line.lstrip().startswith("#")]
+    if not code:
+        return {}
+    depth = min(indent_of(line) for line in code)
+    found: dict[str, Field] = {}
+    current = None
+    for line in block:
+        if line.strip() and indent_of(line) <= depth:
+            if line.lstrip().startswith("#"):
+                continue  # too shallow to be the content of a scalar under one of these keys: a comment
+            m = re.match(r"^\s*([\w-]+):(?:\s+(.*))?$", line)
+            if not m or m.group(1) in found:
+                return None
+            current = m.group(1)
+            found[current] = ((m.group(2) or "").strip(), [])
+        elif current is not None:
+            found[current][1].append(line)
+        elif line.strip():
+            return None
+    return found
+
+
+def steps_in(body: list[str]) -> list[dict[str, Field]] | None:
+    """The steps under a job's `steps:` key, each as fields() reads it. None when they cannot be read."""
+    code = [line for line in body if line.strip() and not line.lstrip().startswith("#")]
+    if not code:
+        return []
+    depth = min(indent_of(line) for line in code)
+    steps: list[list[str]] = []
+    for line in body:
+        if line.strip() and not line.lstrip().startswith("#") and indent_of(line) == depth:
+            if not re.match(r"^\s*-\s+\S", line):
+                return None
+            steps.append([re.sub(r"^(\s*)-", r"\1 ", line)])
+        elif steps:
+            steps[-1].append(line)
+    read = [fields(step) for step in steps]
+    return None if any(step is None for step in read) else read
+
+
+def scalar(field: Field) -> list[str]:
+    """The non-blank lines of a field's value, stripped: a one-line value, or the lines of a block scalar."""
+    value, body = field
+    lines = body if re.fullmatch(r"[|>][+-]?", value) else [value] + body
+    return [line.strip() for line in lines if line.strip()]
+
+
+def workflow_jobs(text: str) -> dict[str, list[dict[str, Field]] | None] | None:
+    """Job name -> its steps (None when the job or its steps cannot be read). None when the workflow cannot."""
+    top = fields(text.splitlines())
+    if top is None or "jobs" not in top:
+        return None
+    jobs = fields(top["jobs"][1])
+    if jobs is None:
+        return None
+    found: dict[str, list[dict[str, Field]] | None] = {}
+    for name, (_, body) in jobs.items():
+        job = fields(body)
+        found[name] = steps_in(job["steps"][1]) if job and "steps" in job and not job["steps"][0] else None
+    return found
+
+
 # ---------------------------------------------------------------------------------------------------------
 # Workflow rules
 # ---------------------------------------------------------------------------------------------------------
@@ -313,7 +402,9 @@ def rule_no_expression_in_run(repo: Repo) -> list[str]:
         lines = text.splitlines()
         for index, line in enumerate(lines):
             number = index + 1
-            if "${{" not in line or number in in_run or line.lstrip().startswith("#"):
+            # Every line, a line that starts with `#` too: inside a block scalar it is content, and GitHub
+            # evaluates the expression there. (So a real comment cannot show `${{` either.)
+            if "${{" not in line or number in in_run:
                 continue
             m = re.match(r"^\s*(?:-\s+)?([\w-]+):\s+\S", line)
             if not m or not (m.group(1) == "if" or parent_key(lines, index) in EXPRESSION_PARENTS):
@@ -343,6 +434,9 @@ def rule_secrets(repo: Repo) -> list[str]:
             if "pull_request_target" in line:
                 fails.append(f"{path}:{number}: `pull_request_target` runs PR code with secrets; "
                              "use plain `pull_request`")
+        # Every line, a line that starts with `#` too: inside a block scalar it is content, and GitHub
+        # evaluates `${{ secrets.X }}` there. (So a real comment cannot use the word either.)
+        for number, line in enumerate(lines, 1):
             if not re.search(r"\bsecrets\b", line, re.I):
                 continue
             if path != IOS:
@@ -420,6 +514,60 @@ def rule_xcode_pin(repo: Repo) -> list[str]:
             fails.append(f"{path}: no `xcode-select` of the pinned Xcode")
     if len(pins) == 2 and pins[PR_CHECK] != pins[IOS]:
         fails.append(f"Xcode pins differ: pr-check.yml {pins[PR_CHECK]}, ios.yml {pins[IOS]}")
+    return fails
+
+
+def is_check_step(step: dict[str, Field]) -> bool:
+    """`run: python3 tools/check.py` with CHECK_REQUIRE_SWIFT and nothing else: no `if:`, no `shell:`."""
+    return ({"env", "run"} <= set(step) <= {"name", "env", "run"} and scalar(step["run"]) == [CHECK_COMMAND]
+            and scalar(step["env"]) == [CHECK_ENV])
+
+
+def rule_judge(repo: Repo) -> list[str]:
+    """The check cannot be switched off from a workflow: both workflows run it as written, a failed step
+    always fails its job, and every ios.yml job starts by refusing any ref but main."""
+    fails = []
+    for path in repo.workflows():
+        text = repo.files[path]
+        for number, line in enumerate(text.splitlines(), 1):
+            if "continue-on-error" in line:
+                fails.append(f"{path}:{number}: `continue-on-error` lets a failed step or job pass")
+            if re.match(r"^\s*(?:-\s+)?['\"]?defaults['\"]?\s*:", line):
+                fails.append(f"{path}:{number}: `defaults:` can change the shell every script runs in")
+        if path not in (PR_CHECK, IOS):
+            continue
+        top = fields(text.splitlines())
+        if top is None or not set(top) <= WORKFLOW_KEYS:
+            fails.append(f"{path}: the top-level keys must be among {sorted(WORKFLOW_KEYS)} (a workflow-wide "
+                         "`env:` or `defaults:` reaches the check step)")
+        jobs = workflow_jobs(text)
+        if not jobs or any(steps is None for steps in jobs.values()):
+            fails.append(f"{path}: the jobs and their steps could not be read")
+            continue
+        checks = sum(is_check_step(step) for steps in jobs.values() for step in steps)
+        if checks != 1:
+            fails.append(f"{path}: needs exactly one step that is `run: {CHECK_COMMAND}` with `env:` "
+                         f"`{CHECK_ENV}` and no other key but `name:`, found {checks}")
+        if path == IOS:
+            for name, steps in jobs.items():
+                first = steps[0] if steps else {}
+                if not ({"run"} <= set(first) <= {"name", "run"} and scalar(first["run"]) == [MAIN_GUARD]):
+                    fails.append(f"{path}: the first step of job `{name}` must be the main-only guard, exactly: "
+                                 f"{MAIN_GUARD}")
+            continue
+        job = fields(fields(top["jobs"][1])["check"][1]) if top and "check" in jobs else None
+        if job is None or set(job) != CHECK_JOB_KEYS or not any(is_check_step(step) for step in jobs["check"]):
+            fails.append(f"{path}: the job `check` must hold the check step and exactly the keys "
+                         f"{sorted(CHECK_JOB_KEYS)} (no `if:`, `needs:` or `env:`)")
+            continue
+        for step in jobs["check"]:
+            checkout = (set(step) == {"uses", "with"} and step["uses"][0].startswith("actions/checkout@")
+                        and scalar(step["with"]) == CHECKOUT_WITH)
+            prints = {"run"} <= set(step) <= {"name", "run"} and set(scalar(step["run"])) <= CHECK_JOB_COMMANDS
+            if not (is_check_step(step) or checkout or prints):
+                fails.append(f"{path}: besides the check step, the job `check` may hold only the checkout (with "
+                             f"{CHECKOUT_WITH}) and steps that run {sorted(CHECK_JOB_COMMANDS)}; a step before "
+                             f"the check could change what it judges (step keys: {sorted(step)})")
     return fails
 
 
@@ -553,7 +701,7 @@ def pbx_settings(text: str, key: str) -> list[str]:
 
 
 def rule_project_identity(repo: Repo) -> list[str]:
-    """iPhone only, the app's bundle ID, iOS 18, Swift 6, and no background mode but `audio`."""
+    """iPhone only, the app's bundle ID, iOS 18 and Swift 6."""
     if PBXPROJ not in repo.files:
         return [f"{PBXPROJ}: missing"]
     text = repo.files[PBXPROJ]
@@ -568,22 +716,66 @@ def rule_project_identity(repo: Repo) -> list[str]:
         got = pbx_settings(text, key)
         if not got or set(got) != {want}:
             fails.append(f"{PBXPROJ}: {key} must be {want} everywhere it is set, found {sorted(set(got)) or 'none'}")
+    return fails
+
+
+def rule_background_modes(repo: Repo) -> list[str]:
+    """No background mode, or exactly `audio` (spoken cues with the screen locked), whichever way it is
+    declared: an INFOPLIST_KEY_UIBackgroundModes build setting or an Info.plist file. Any other way of
+    setting it fails, because this rule would not read it."""
+    fails = []
     modes: set[str] = set()
-    for value in pbx_settings(text, "INFOPLIST_KEY_UIBackgroundModes"):
-        modes |= set(value.replace(",", " ").split())
-    if "UIBackgroundModes" in re.sub(r"INFOPLIST_KEY_UIBackgroundModes", "", text):
-        fails.append(f"{PBXPROJ}: UIBackgroundModes set in a way this check does not read")
+    for path in repo.under("App/", ".pbxproj"):
+        text = repo.files[path]
+        values = pbx_settings(text, "INFOPLIST_KEY_UIBackgroundModes")
+        if text.count("UIBackgroundModes") != len(values):
+            fails.append(f"{path}: UIBackgroundModes set in a way this check does not read (write it as one "
+                         "`INFOPLIST_KEY_UIBackgroundModes = audio;` line per configuration)")
+        for value in values:
+            modes |= set(re.findall(r"[^\s,()\"']+", value))
+        # An Info.plist the project names must be one the loop below reads.
+        named = pbx_settings(text, "INFOPLIST_FILE")
+        if len(re.findall(r"(?<![A-Z_])INFOPLIST_FILE(?![A-Z_])", text)) != len(named):
+            fails.append(f"{path}: INFOPLIST_FILE set in a way this check does not read")
+        for value in named:
+            relative = re.sub(r"^\$[({](?:SRCROOT|PROJECT_DIR)[)}]/", "", value)
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(posixpath.dirname(path)), relative))
+            if not (target.startswith("App/") and target.endswith(".plist") and target in repo.files):
+                fails.append(f"{path}: INFOPLIST_FILE = {value}: not a tracked `.plist` file under App/, so its "
+                             "background modes cannot be read")
     for path in repo.under("App/", ".plist"):
         try:
             plist = plistlib.loads(repo.files[path].encode("utf-8"))
-        except Exception as error:
+        except Exception as error:  # plistlib raises several unrelated types on a bad file
             fails.append(f"{path}: not a readable property list ({error})")
             continue
-        if isinstance(plist, dict):
-            modes |= set(plist.get("UIBackgroundModes", []))
+        declared = plist.get("UIBackgroundModes", []) if isinstance(plist, dict) else None
+        if not isinstance(declared, list) or not all(isinstance(mode, str) for mode in declared):
+            fails.append(f"{path}: UIBackgroundModes must be an array of strings at the top level of a dictionary")
+        elif repo.files[path].count("UIBackgroundModes") != ("UIBackgroundModes" in plist):
+            fails.append(f"{path}: UIBackgroundModes appears somewhere this check does not read")
+        else:
+            modes |= set(declared)
+    for path in sorted(repo.files):
+        if path.endswith((".yml", ".yaml", ".xcconfig")) and "UIBackgroundModes" in repo.files[path]:
+            fails.append(f"{path}: UIBackgroundModes set outside the project file and an Info.plist (a build "
+                         "setting on a command line or in an .xcconfig), where this check does not read it")
     if modes - BACKGROUND_MODES:
         fails.append(f"App/: background mode {sorted(modes - BACKGROUND_MODES)}; only `audio` is allowed, "
                      "for spoken cues with the screen locked")
+    return fails
+
+
+def rule_no_entitlements(repo: Repo) -> list[str]:
+    """No entitlements at all. An entitlement alone can switch on what no import shows: SwiftData syncs to
+    iCloud as soon as the app has an iCloud container. Lifting this is the owner's decision."""
+    fails = [f"{path}: an entitlements file; the app has no entitlements (the owner decides when it gets one)"
+             for path in sorted(repo.paths) if path.lower().endswith(".entitlements")]
+    for path in sorted(repo.files):
+        for number, line in enumerate(repo.files[path].splitlines(), 1):
+            if "CODE_SIGN_ENTITLEMENTS" in line:
+                fails.append(f"{path}:{number}: CODE_SIGN_ENTITLEMENTS; the app has no entitlements (the owner "
+                             "decides when it gets one)")
     return fails
 
 
@@ -624,6 +816,28 @@ RUN_INJECTION = (
     "      - run: |\n          echo \"${{ github.event.pull_request.title }}\"\n"
 )
 
+
+
+def hash_line(expression: str, parent: str) -> str:
+    """A step whose `env:` or `with:` value is a block scalar with a line that starts with `#`. Such a line is
+    content, not a comment, and GitHub evaluates the expression on it."""
+    head = "      - name: x\n        run: true\n" if parent == "env" else "      - uses: ./local-action\n"
+    return f"{head}        {parent}:\n          NOTE: |\n            # {expression}\n"
+
+
+def setting(line: str) -> Callable[[Repo], Repo]:
+    """A mutant that adds one build setting line to the project (to the first configuration that has
+    GENERATE_INFOPLIST_FILE, the app target's)."""
+    return lambda repo: repo.edit(PBXPROJ, lambda text: re.sub(
+        r"^(\s*)(GENERATE_INFOPLIST_FILE = YES;)$", lambda m: f"{m.group(1)}{m.group(2)}\n{m.group(1)}{line}",
+        text, count=1, flags=re.M))
+
+
+def info_plist(modes: str) -> str:
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>UIBackgroundModes</key>'
+            f"{modes}</dict></plist>\n")
+
+
 RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
     ("both workflows exist", rule_workflows_exist, [
         ("pr-check.yml deleted", lambda r: r.drop(PR_CHECK)),
@@ -653,6 +867,10 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             PR_CHECK, '      - name: x\n        shell: bash -c "echo ${{ github.head_ref }}; bash {0}"\n        run: true\n')),
         ("an expression in an action input", append(
             IOS, "      - uses: ./local-action\n        with:\n          script: echo ${{ inputs.version }}\n")),
+        ("an expression on a # line of a block scalar under env:", append(
+            PR_CHECK, hash_line("${{ github.event.pull_request.title }}", "env"))),
+        ("an expression on a # line of a block scalar under with:", append(
+            IOS, hash_line("${{ inputs.version }}", "with"))),
     ]),
     ("timeout-minutes on every job", rule_job_timeouts, [
         ("a job without a timeout", sub(PR_CHECK, r"^    timeout-minutes: \d+\n", "")),
@@ -672,6 +890,14 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             IOS, "      - uses: ./local-action\n        env:\n          ASC_KEY: ${{ secrets.ASC_KEY }}\n")),
         ("a secret in an action's upper-case input", append(
             IOS, "      - uses: ./local-action\n        with:\n          TOKEN: ${{ secrets.ASC_KEY }}\n")),
+        ("a secret on a # line of a block scalar under env: in pr-check.yml", append(
+            PR_CHECK, hash_line("${{ secrets.ASC_KEY }}", "env"))),
+        ("a secret on a # line of a block scalar under with: in pr-check.yml", append(
+            PR_CHECK, hash_line("${{ secrets.ASC_KEY }}", "with"))),
+        ("a secret on a # line of a block scalar under env: in ios.yml", append(
+            IOS, hash_line("${{ secrets.ASC_KEY }}", "env"))),
+        ("a secret on a # line of a block scalar under with: in ios.yml", append(
+            IOS, hash_line("${{ secrets.ASC_KEY }}", "with"))),
     ]),
     ("triggers: pr-check on pull_request and push, ios.yml by hand", rule_triggers, [
         ("ios.yml also on push", sub(IOS, r"^on:\n", "on:\n  push:\n")),
@@ -689,6 +915,46 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("another version in ios.yml", sub(IOS, r'XCODE: "[\d.]+"', 'XCODE: "26.0"')),
         ("another build id in pr-check.yml", sub(PR_CHECK, r'XCODE_BUILD: "\w+"', 'XCODE_BUILD: "00X00"')),
         ("no xcode-select in pr-check.yml", sub(PR_CHECK, r"sudo xcode-select -s", "echo")),
+    ]),
+    ("the check and the main-only guard cannot be switched off", rule_judge, [
+        ("the check step may fail", sub(PR_CHECK, r"^(      - name: Check\n)", r"\1        continue-on-error: true\n")),
+        ("the Mac job may fail", sub(PR_CHECK, r"^(    runs-on: xcode-27\n)", r"\1    continue-on-error: true\n")),
+        ("the release job may fail", sub(IOS, r"^(    runs-on: xcode-27\n)", r"\1    continue-on-error: true\n")),
+        ("a quoted continue-on-error on a step", sub(IOS, r"^(      - name: Check\n)",
+                                                    r'\1        "continue-on-error": true\n')),
+        ("the check's exit code thrown away", sub(PR_CHECK, r"^(        run: python3 tools/check\.py)$", r"\1 || true")),
+        ("another script judges", sub(PR_CHECK, r"^        run: python3 tools/check\.py$",
+                                      "        run: python3 tools/other.py")),
+        ("the check on a second line of its script", sub(
+            PR_CHECK, r"^        run: python3 tools/check\.py$",
+            "        run: |\n          exit 0\n          python3 tools/check.py")),
+        ("the check step removed from pr-check.yml", sub(
+            PR_CHECK, r'^      - name: Check\n        env:\n          CHECK_REQUIRE_SWIFT: "1"\n        run: .*\n', "")),
+        ("the check step removed from ios.yml", sub(
+            IOS, r'^      - name: Check\n        env:\n          CHECK_REQUIRE_SWIFT: "1"\n        run: .*\n', "")),
+        ("the check step skipped", sub(PR_CHECK, r"^(      - name: Check\n)", r"\1        if: false\n")),
+        ("the check step in another shell", sub(PR_CHECK, r"^(      - name: Check\n)", r"\1        shell: echo {0}\n")),
+        ("the check job skipped", sub(PR_CHECK, r"^(  check:\n)", r"\1    if: false\n")),
+        ("the check job under another name", sub(PR_CHECK, r"^  check:\n", "  judge:\n")),
+        ("Swift tests no longer required in pr-check.yml", sub(
+            PR_CHECK, r'^        env:\n          CHECK_REQUIRE_SWIFT: "1"\n', "")),
+        ("Swift tests no longer required in ios.yml", sub(IOS, r'CHECK_REQUIRE_SWIFT: "1"', 'CHECK_REQUIRE_SWIFT: "0"')),
+        ("a step rewrites the check before it runs", sub(
+            PR_CHECK, r"^(      - name: Check\n)", r"      - run: git checkout HEAD~1 -- tools/check.py\n\1")),
+        ("the check job checks out another ref", sub(
+            PR_CHECK, r"^(          persist-credentials: false\n)", r"\1          ref: main\n")),
+        ("a workflow-wide shell", sub(PR_CHECK, r"^jobs:\n", "defaults:\n  run:\n    shell: echo {0}\njobs:\n")),
+        ("a workflow-wide env", sub(PR_CHECK, r"^jobs:\n", "env:\n  BASH_ENV: tools/setup.sh\njobs:\n")),
+        ("a job-wide env on the check job", sub(PR_CHECK, r"^(  check:\n)", r"\1    env:\n      BASH_ENV: tools/setup.sh\n")),
+        ("the main-only guard removed", sub(IOS, r"^      - name: Only from main\n        run: \|\n.*\n", "")),
+        ("the main-only guard no longer exits", sub(IOS, r'(not \$GITHUB_REF"); exit 1; \}', r"\1; }")),
+        ("the main-only guard skipped", sub(IOS, r"^(      - name: Only from main\n)", r"\1        if: false\n")),
+        ("the main-only guard allows another branch", sub(IOS, r'= "refs/heads/main" \]', '!= "refs/heads/x" ]')),
+        ("the main-only guard after the checkout", sub(
+            IOS, r"^(      - name: Only from main\n        run: \|\n.*\n)((?:      #.*\n)*      - uses: .*\n        with:\n.*\n)",
+            r"\2\1")),
+        ("a second ios.yml job without the guard", append(
+            IOS, "\n  extra:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: echo hi\n")),
     ]),
     ("Core/ imports Foundation only", rule_core_foundation_only, [
         ("SwiftUI in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "import SwiftUI\n")),
@@ -745,23 +1011,43 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("the collection key removed", sub(PRIVACY, r"\s*<key>NSPrivacyCollectedDataTypes</key>\s*<array/>", "")),
         ("not a property list", lambda r: r.put(PRIVACY, "nothing collected\n")),
     ]),
-    ("the project is the iPhone app com.roundsmith.app, iOS 18, Swift 6, audio-only background", rule_project_identity, [
+    ("the project is the iPhone app com.roundsmith.app, iOS 18, Swift 6", rule_project_identity, [
         ("iPad added", sub(PBXPROJ, r"TARGETED_DEVICE_FAMILY = 1;", 'TARGETED_DEVICE_FAMILY = "1,2";')),
         ("another bundle ID", sub(PBXPROJ, r"PRODUCT_BUNDLE_IDENTIFIER = com\.roundsmith\.app;",
                                   "PRODUCT_BUNDLE_IDENTIFIER = com.example.app;", count=0)),
         ("Swift 5 mode", sub(PBXPROJ, r"SWIFT_VERSION = 6\.0;", "SWIFT_VERSION = 5.0;")),
         ("a lower iOS minimum", sub(PBXPROJ, r"IPHONEOS_DEPLOYMENT_TARGET = 18\.0;", "IPHONEOS_DEPLOYMENT_TARGET = 17.0;")),
-        ("a location background mode", sub(PBXPROJ, r"(GENERATE_INFOPLIST_FILE = YES;)",
-                                           r'\1\n\t\t\t\tINFOPLIST_KEY_UIBackgroundModes = "audio location";')),
-        ("a conditional background mode", sub(
-            PBXPROJ, r"(GENERATE_INFOPLIST_FILE = YES;)",
-            r'\1\n\t\t\t\t"INFOPLIST_KEY_UIBackgroundModes[sdk=iphoneos*]" = "audio fetch";')),
         ("iPad added for one SDK", sub(PBXPROJ, r"(TARGETED_DEVICE_FAMILY = 1;)",
                                        r'\1\n\t\t\t\t"TARGETED_DEVICE_FAMILY[sdk=iphoneos*]" = "1,2";')),
-        ("a fetch background mode in an Info.plist", add(
-            "App/Roundsmith/Info.plist",
-            '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>UIBackgroundModes</key>'
-            "<array><string>fetch</string></array></dict></plist>\n")),
+    ]),
+    ("no background mode but audio, as a build setting or in an Info.plist", rule_background_modes, [
+        ("a second mode beside audio", setting('INFOPLIST_KEY_UIBackgroundModes = "audio location";')),
+        ("one other mode", setting("INFOPLIST_KEY_UIBackgroundModes = fetch;")),
+        ("a mode for one SDK", setting('"INFOPLIST_KEY_UIBackgroundModes[sdk=iphoneos*]" = "audio fetch";')),
+        ("a list of modes", setting("INFOPLIST_KEY_UIBackgroundModes = (\n\t\t\t\t\taudio,\n\t\t\t\t\tlocation,\n\t\t\t\t);")),
+        ("a mode from another setting", setting('INFOPLIST_KEY_UIBackgroundModes = "$(MODES)";')),
+        ("a second setting on one line", setting("MODES = x; INFOPLIST_KEY_UIBackgroundModes = fetch;")),
+        ("fetch in an Info.plist", add("App/Roundsmith/Info.plist", info_plist("<array><string>fetch</string></array>"))),
+        ("audio and location in an Info.plist", add("App/Roundsmith/Info.plist", info_plist(
+            "<array><string>audio</string><string>location</string></array>"))),
+        ("a mode as a string in an Info.plist", add("App/Roundsmith/Info.plist", info_plist("<string>fetch</string>"))),
+        ("a property list that cannot be read", add("App/Roundsmith/Info.plist", "UIBackgroundModes = fetch\n")),
+        ("an Info.plist outside App/", setting('INFOPLIST_FILE = "$(SRCROOT)/../Config/Info.plist";')),
+        ("an Info.plist under another suffix", lambda r: setting("INFOPLIST_FILE = Roundsmith/Info.txt;")(
+            r.track("App/Roundsmith/Info.txt"))),
+        ("an Info.plist that is not tracked", setting("INFOPLIST_FILE = Roundsmith/Info.plist;")),
+        ("a mode on the release command line", sub(
+            IOS, r"CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_ALLOWED=NO INFOPLIST_KEY_UIBackgroundModes=fetch")),
+        ("a mode in an .xcconfig", add("App/Config.xcconfig", "INFOPLIST_KEY_UIBackgroundModes = fetch\n")),
+    ]),
+    ("no entitlements", rule_no_entitlements, [
+        ("an entitlements file in the app folder", lambda r: r.track("App/Roundsmith/Roundsmith.entitlements")),
+        ("an entitlements file elsewhere", lambda r: r.track("Config/App.Entitlements")),
+        ("CODE_SIGN_ENTITLEMENTS in the project", setting("CODE_SIGN_ENTITLEMENTS = Roundsmith/Roundsmith.entitlements;")),
+        ("CODE_SIGN_ENTITLEMENTS for one SDK", setting('"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Roundsmith/iCloud.plist;')),
+        ("CODE_SIGN_ENTITLEMENTS on the release command line", sub(
+            IOS, r"CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_ALLOWED=NO CODE_SIGN_ENTITLEMENTS=App/iCloud.plist")),
+        ("CODE_SIGN_ENTITLEMENTS in an .xcconfig", add("App/Config.xcconfig", "CODE_SIGN_ENTITLEMENTS = iCloud.plist\n")),
     ]),
     ("store/ and signing material are not tracked", rule_store_private, [
         ("a tracked note", lambda r: r.track("store/eng/notes.md")),
@@ -771,9 +1057,23 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
 ]
 
 
-def run_rules(repo: Repo) -> tuple[list[str], list[str], int]:
-    """(rule failures, self-test failures, mutants caught)"""
-    rule_fails, self_fails, caught = [], [], 0
+# The other half of a self-test: repos a rule must still pass. Without these, a rule that fails on every
+# background mode (`audio` too) would catch all its mutants and block the next card.
+ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
+    ("no background mode but audio, as a build setting or in an Info.plist", rule_background_modes, [
+        ("audio as a build setting", setting("INFOPLIST_KEY_UIBackgroundModes = audio;")),
+        ("audio as a quoted build setting for one SDK", setting('"INFOPLIST_KEY_UIBackgroundModes[sdk=iphoneos*]" = "audio";')),
+        ("audio in an Info.plist the project names", lambda r: setting("INFOPLIST_FILE = Roundsmith/Info.plist;")(
+            r.put("App/Roundsmith/Info.plist", info_plist("<array><string>audio</string></array>")))),
+        ("an Info.plist without background modes", add(
+            "App/Roundsmith/Info.plist", '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n')),
+    ]),
+]
+
+
+def run_rules(repo: Repo) -> tuple[list[str], list[str], int, int]:
+    """(rule failures, self-test failures, mutants caught, allowed variants passed)"""
+    rule_fails, self_fails, caught, allowed = [], [], 0, 0
     for name, rule, mutants in RULES:
         found = rule(repo)
         rule_fails += [f"[{name}] {f}" for f in found]
@@ -791,7 +1091,20 @@ def run_rules(repo: Repo) -> tuple[list[str], list[str], int]:
                 caught += 1
             else:
                 self_fails.append(f"[{name}] mutant `{label}` was NOT caught: the rule cannot see this break")
-    return rule_fails, self_fails, caught
+    for name, rule, variants in ALLOWED:
+        if rule(repo):
+            continue  # reported above as a rule failure
+        for label, change in variants:
+            try:
+                found = rule(change(repo))
+            except MutantError as error:
+                self_fails.append(f"[{name}] allowed variant `{label}` could not be built: {error}")
+                continue
+            if found:
+                self_fails.append(f"[{name}] allowed variant `{label}` was refused: {found[0]}")
+            else:
+                allowed += 1
+    return rule_fails, self_fails, caught, allowed
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -833,7 +1146,7 @@ def run_swift_tests() -> tuple[str, int]:
 
 def main() -> int:
     repo = load_repo()
-    rule_fails, self_fails, caught = run_rules(repo)
+    rule_fails, self_fails, caught, allowed = run_rules(repo)
     for line in rule_fails:
         print("FAIL:", line)
     for line in self_fails:
@@ -841,7 +1154,7 @@ def main() -> int:
     if rule_fails or self_fails:
         print(f"check.py: FAILED: {len(rule_fails)} rule failure(s), {len(self_fails)} self-test failure(s)")
         return 1
-    rules = f"{len(RULES)} repo rules passed, {caught} mutants caught"
+    rules = f"{len(RULES)} repo rules passed, {caught} mutants caught, {allowed} allowed variants passed"
 
     state, passed = run_swift_tests()
     if state == "failed":
