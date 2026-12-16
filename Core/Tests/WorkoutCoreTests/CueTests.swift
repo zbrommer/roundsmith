@@ -11,9 +11,10 @@ import Testing
         return engine.start() + engine.upcomingEvents()
     }
 
-    @Test func everythingOnGivesSpeechBeepsAndTheFinishPair() {
+    @Test func everythingOnGivesSpeechBeepsAndTheFinishPair() throws {
         let cues = CuePlan.cues(for: events(), settings: CueSettings())
-        #expect(cues == [
+        #expect(cues.count == 8)
+        #expect(Array(cues.prefix(7)) == [
             Cue(at: after(0), sound: .speech("Go, x"), maxDuration: 5),
             Cue(at: after(2), sound: .countdownBeep(secondsLeft: 3)),
             Cue(at: after(3), sound: .countdownBeep(secondsLeft: 2)),
@@ -21,8 +22,10 @@ import Testing
             Cue(at: after(5), sound: .speech("Easy"), maxDuration: 2),
             Cue(at: after(6), sound: .countdownBeep(secondsLeft: 1)),
             Cue(at: after(7), sound: .finishTones),
-            Cue(at: after(7 + CuePlan.finishSpeechDelay), sound: .speech("Workout complete")),
         ])
+        let line = try #require(cues.last)
+        #expect(line.sound == .speech("Workout complete"))
+        #expect(abs(line.at.timeIntervalSince(after(7 + CuePlan.finishSpeechDelay))) < 0.000_001)
     }
 
     @Test func voiceOffTurnsStepNamesIntoStepBeeps() {

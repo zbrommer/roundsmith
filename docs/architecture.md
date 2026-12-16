@@ -1,6 +1,6 @@
 # Architecture
 
-Roundsmith has two parts. `Core/` (package `WorkoutCore`) is everything the app knows about workouts and time. `App/` is everything that needs an iPhone: views, storage, audio, haptics. This doc covers `Core/` and how the app layers sit on it.
+Roundsmith has two parts. `Core/` (package `WorkoutCore`) is everything the app knows about workouts and time. `App/` is everything that needs an iPhone: views, storage, audio, haptics. This doc covers `Core/`, the player and the audio layer.
 
 ## Core: `WorkoutCore`
 
@@ -14,7 +14,9 @@ Foundation only, Swift 6, value types that are `Sendable` and `Codable`. Tests: 
 | `QuickGenerate.swift` | `Workout.quick(...)` |
 | `StarterTemplates.swift` | "Week 1" to "Week 8" and "Easy day", as data |
 | `CueText.swift` | the words spoken for a step or an event |
-| `Clock.swift` | `WorkoutClock`, `SystemClock`, `ManualClock` |
+| `Clock.swift` | `WorkoutClock`, `SystemClock`, `AnchoredClock`, `ManualClock` |
+| `Cues.swift` | `CueSettings`, `Cue`, `CuePlan`: engine events to cues, and the duck windows |
+| `ToneSynth.swift` | the beeps and the finish sound as samples |
 | `EngineTypes.swift`, `WorkoutEngine.swift` | the timer engine, its snapshot, state and events |
 
 ### Model
@@ -105,14 +107,51 @@ An `EngineEvent` is a time and a kind: `stepStarted(step)`, `countdown(secondsLe
 
 `engine.snapshot` is `Codable`. Save it when it changes; after a relaunch build `WorkoutEngine(snapshot:clock:)` and call `advance()`. The snapshot holds the expanded workout, so it does not depend on the saved workout. It is the app's own data, not an import format: it has no version, and a snapshot that does not decode is discarded. Its dates are wall-clock dates, so the app's clock must be the wall clock.
 
-Known limit: the engine trusts its clock. If the phone's wall clock is changed during a workout, the workout moves with it: forwards skips ahead, backwards rewinds the display without repeating cues. Guarding against that belongs in the app's clock (anchor the wall time to a monotonic reading), not in the engine.
+Known limit: the engine trusts its clock. If the phone's wall clock is changed during a workout, an engine on `SystemClock` moves with it. The player therefore runs its engine on `AnchoredClock`: the wall time read once, moved forward by `ContinuousClock`, which keeps counting while the phone sleeps. Changing the date or time zone mid-workout moves nothing. A restore after a relaunch (not built yet) makes a new `AnchoredClock`, so it is right as long as the wall clock was not changed while the app was gone.
 
-## How the app sits on Core
+### Cues
 
-Not built yet; this is the intended shape.
+`CuePlan.cues(for:settings:)` turns engine events into `Cue`s (a time and a sound). A step start is the spoken `CueText`, limited to the step's length; a countdown event is a beep (numbers are not spoken); the finish is the finish tones and, 0.8 s later, "Workout complete". `CueSettings` (voice, beeps, haptics, voice identifier) is the seam for the settings screen: with the voice off a step start is a two-tone beep, with beeps off countdowns and the finish tones give nothing. `CuePlan.duckWindows` groups cues that are close together (the 3-2-1 beeps and the name that follows) into one window during which other audio is turned down. `ToneSynth` computes every non-speech sound; no audio file is bundled.
 
-- **Player view model** (`@MainActor`, `@Observable`): owns one `WorkoutEngine`. A display timer calls `advance()` and republishes `state`; the timer only triggers a read, it carries no time. When the app returns to the foreground it calls `advance()` once and is caught up.
-- **Audio, haptics, screen-awake**: sit behind small protocols and react to the events the view model gets from the engine. The engine never calls them. For cues with the phone locked, the audio layer schedules ahead from `upcomingEvents()` and schedules again after `resume()`, `skip()` and `back()`; it clears its schedule on `pause()` and `finish()`. Words come from `CueText`.
+## The app (`App/Roundsmith/`)
+
+| Folder | Holds |
+|---|---|
+| `Templates/` | `TemplateListView`: the starter workouts from `StarterTemplates.all`, the entry screen until saved workouts exist |
+| `Player/` | `PlayerViewModel`, `PlayerView`, `StepPalette`, and `Feedback.swift` (haptics, screen-awake, `AppServices`) |
+| `Audio/` | `CuePlaying` (the protocol), `CueAudioEngine` (session), `CueGraph` (nodes and scheduler), `SpeechRenderer`, `SilentCueAudio` (Debug only) |
+
+### Player view model
+
+`PlayerViewModel` (`@MainActor`, `@Observable`) owns one `WorkoutEngine` on an `AnchoredClock` and talks to three protocols: `CuePlaying`, `HapticPlaying`, `ScreenAwakeControlling`. Its unit tests use fakes and a `ManualClock`.
+
+- **Display tick.** While the scene is active and the workout runs, the view calls `tick()` about ten times a second. `tick()` is `engine.advance()` then a re-read of `engine.state`; it carries no time and counts nothing. No tick runs in the background.
+- **Timeline sound is scheduled ahead, never started from events.** After Start, Resume, Skip, Back, a route change, or when the schedule ran out, `reschedule` hands the audio layer the cues for `engine.upcomingEvents(limit: 4000)` in one call. Events that come back from `advance()` only give haptics and move the screen, so catching up after a suspension cannot replay or double a cue.
+- **The one immediate cue.** Start, Skip and Back return the step they land on as their last event. Its cue goes into the same `schedule` call as `immediate`, so the reschedule cannot cut it. Skip or Back while paused is silent; Resume then announces the step once.
+- **Stale events.** A haptic plays only for an event at most 0.5 s old (`event.at` against the clock) and only while the scene is active.
+- **Interruption.** A call, Siri, an alarm or a media-services reset pauses the workout. Nothing resumes by itself; the user presses Resume.
+- **Screen awake** is on only while the workout runs with the scene active.
+- **Leaving the player** ends the workout (after a confirm while it runs). There is no mini-player and no resume later yet.
+
+### Audio
+
+The session and the engine live in `CueAudioEngine`; only files under `Audio/` name `AVAudioSession` or `AVAudioEngine`.
+
+- **Session**: category `.playback`, always with `.mixWithOthers`, so other apps' audio is never stopped, and cues sound with the ring switch on silent. It is activated at Start and Resume and released (`setActive(false, .notifyOthersOnDeactivation)`) at Pause, at the end, on leaving, and on any audio failure.
+- **Ducking**: `.duckOthers` is added to the active session at the start of a duck window and removed at its end. The triggers are completion callbacks of short silent marker buffers on the audio clock, not a timer; a late callback never delays a cue.
+- **Background**: `UIBackgroundModes` is `audio` (`App/Roundsmith-Info.plist`, merged with the generated Info.plist keys). While a workout runs, the `AVAudioEngine` keeps running and renders silence between cues; that, with the active session, is what keeps the app alive with the screen locked, and it is the only use of the background mode. Paused or finished, the engine is stopped and the app suspends like any other.
+- **Scheduling**: `CueGraph.schedule` stops and restarts three player nodes (tones, voice, markers), plays the immediate cue with no time, and places every other cue at a sample time on the players' own timeline, earlier by the session's output latency. Buffers are shared: one per distinct sound.
+- **Release at the end**, three ways: the last cue's callback (`.drained`); a deadline armed with every schedule at the workout's end + 8 s (`.deadline`); and the foreground return. For the first two the view model calls `advance()` itself and ends audio only when the engine is finished; otherwise it schedules what is left.
+- **Speech** is rendered ahead of time, when the player opens, with `AVSpeechSynthesizer.write`: one utterance at a time, each converted with `AVAudioConverter` from the voice's own format, then scheduled like a beep. Nothing is spoken live. The voice is the phone's preferred English voice. A phrase that did not render sounds as the step beep, and the player says "Voice unavailable". The player shows the rendering result, e.g. "Voice: 14/14 phrases, 22050 Hz Int16".
+- **Route change**: when a device comes or goes and the engine stopped, it is started again and the view model schedules again; cues continue on the new route.
+- **Failure** is a visible line on the player ("Sound off: ...") and a log line; the workout runs on without sound.
+- **Thread rules.** `AVAudioPlayerNode` raises Objective-C exceptions on misuse, which Swift cannot catch: `play()` is called only when `engine.isRunning`, every buffer comes from one factory in the nodes' format, and a cue due now is scheduled with no time. The app target is main-actor by default, so every closure that AVFoundation calls on its own thread is made in a `nonisolated` function or type and is `@Sendable`; it hops to the main actor and carries a schedule generation, and a callback from an older generation is dropped.
+- **Tests**: `CueGraphTests` runs the real graph in offline manual rendering mode and checks where sound starts and where there is silence. CI has no audio device, so nothing in CI proves the session, ducking, the background or the voice; the device check does. UI tests launch with `-RoundsmithSilentAudio`, which exists only in Debug builds.
+
+**On the phone (to be filled in after the first device build):** un-ducking by changing options on the active session: NOT YET CHECKED. A silent engine keeping the app alive for a whole locked workout: NOT YET CHECKED.
+
+### Not built yet
+
 - **Storage** (SwiftData): saves workouts in the JSON form above (or fields that map to it one to one) and saves the engine snapshot of a workout in progress.
 - **Builder**: edits a `Workout`, shows `validate()` issues, and uses `Workout.quick` for the quick form.
-- **Later** (Watch, Live Activity, history): read the same `EngineState`, `EngineEvent`s and `EngineSnapshot`.
+- **Later** (Watch, Live Activity, history): read the same `EngineState`, `EngineEvent`s and `EngineSnapshot`, which the player did not change.
