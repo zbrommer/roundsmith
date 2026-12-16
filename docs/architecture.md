@@ -26,7 +26,7 @@ Foundation only, Swift 6, value types that are `Sendable` and `Codable`. Tests: 
 
 ### JSON form
 
-This is the stable form for saved workouts and for a future import from a file. `WorkoutCore.modelVersion` is 1.
+This is the stable form for saved workouts and for a future import from a file. `WorkoutModel.modelVersion` is 1.
 
 ```json
 {

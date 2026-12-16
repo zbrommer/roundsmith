@@ -1,5 +1,5 @@
 /// Constants of the workout model. See `docs/architecture.md`.
-public enum WorkoutCore {
+public enum WorkoutModel {
     /// Version of the workout model's saved JSON form. A file with a higher version is refused.
     public static let modelVersion = 1
 

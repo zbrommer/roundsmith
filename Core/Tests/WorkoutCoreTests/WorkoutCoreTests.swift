@@ -3,7 +3,7 @@ import Testing
 @testable import WorkoutCore
 
 @Test func modelVersionIsOne() {
-    #expect(WorkoutCore.modelVersion == 1)
+    #expect(WorkoutModel.modelVersion == 1)
 }
 
 @Suite struct ModelJSONTests {
