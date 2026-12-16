@@ -5,7 +5,7 @@ description: Build and upload a TestFlight build of the interval workout app, ha
 
 # iOS release
 
-App identity (name, bundle ID, App Store app id) is in `CLAUDE.md`, App identity. While the app id reads "not set", an upload cannot succeed: stop and tell the chief, because the owner creates the app record.
+App identity (name, bundle ID, App Store app id) is in `CLAUDE.md`, App identity. The owner created the app record; creating or changing anything else in App Store Connect needs the owner to ask for it.
 
 ## Rules
 - **Building and uploading to TestFlight is routine.** Do it when there is something for the owner to see or hear.

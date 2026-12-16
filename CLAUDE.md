@@ -7,7 +7,7 @@ This file is the index: the rules every change keeps, how work is verified, and 
 ## App identity
 - App Store name: **Roundsmith: Workout Builder**. Subtitle: "Custom interval timer & voice". Name under the icon: **Roundsmith**.
 - Bundle ID `com.roundsmith.app`. Free, no in-app purchases. Minimum iOS 18. Repo `zbrommer/roundsmith` (public).
-- App Store app id: not set (the owner creates the app record; add the id here when it exists).
+- App Store app id `6848250402` (https://appstoreconnect.apple.com/apps/6848250402/distribution). SKU `roundsmith`.
 - The name, subtitle and icon are the brand: a change to any of them is the owner's decision.
 
 ## Setup that shapes every task
@@ -63,7 +63,7 @@ Both are written by the first build card (S0/S1). Until a doc exists, the card's
 ## How a change is verified
 There is no browser QA here. Three layers replace it:
 1. **Unit tests** in `Core/` (model, step expansion, timer math, skip and back, background recovery) on every PR.
-2. **App build and UI tests** on a Mac runner when a PR touches `App/`: the app compiles, UI tests drive it in the Simulator, and screenshots are uploaded as an artifact the chief and the reviewer read.
+2. **App build, unit tests and UI tests** on a Mac runner when a PR touches `App/`, `Core/` or `.github/workflows/`: the app compiles, UI tests drive it in the Simulator, and screenshots are uploaded as the artifact `app-test-results` the chief and the reviewer read.
 3. **The owner's device check** on TestFlight for what only a phone shows: audio ducking, locked-screen cues, haptics, the screen staying awake. Each build comes with a short numbered list of what to try.
 
 ## How work runs

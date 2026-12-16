@@ -1,0 +1,169 @@
+# Checks every pull request to main and every push to main. Read-only, and it reads nothing private: plain
+# pull_request (never the _target variant), so a PR's code runs with a read-only token.
+#   check:   tools/check.py on Linux (repo rules, their self-test, and the Core package's Swift tests).
+#   changes: decides whether the Mac job is needed (the change touches App/, Core/ or .github/workflows/).
+#   app:     on a Mac, builds the app for the Simulator and runs the unit and UI tests; uploads the screenshots
+#            and the result bundle as the artifact `app-test-results`.
+# Detail: docs/ci-and-release.md.
+name: pr-check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One run per PR: a new push cancels the PR's older run. Runs on main are never cancelled (each has its own
+# group). This is not the release group of ios.yml, so a PR run and a release build never wait on each other.
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # The ubuntu-24.04 image ships a Swift 6 toolchain (Swift Testing included), so nothing is installed.
+      - name: Toolchain
+        run: |
+          python3 --version
+          swift --version
+      - name: Check
+        env:
+          CHECK_REQUIRE_SWIFT: "1"
+        run: python3 tools/check.py
+
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Pull request: HEAD is the merge commit, so its first parent is main's tip and the diff is the PR.
+      # Push to main: everything the push added, from the commit main pointed at before.
+      # --no-renames lists both the old and the new path of a moved file, so moving a file out of App/ counts.
+      # When the range cannot be read, the Mac job runs: the doubt never skips it.
+      - name: Does the change touch the app?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          if [ "$EVENT" = pull_request ]; then BASE="HEAD^1"; else BASE="$BEFORE"; fi
+          if FILES=$(git diff --name-only --no-renames "$BASE" HEAD --); then
+            echo "$FILES"
+            if grep -qE '^(App/|Core/|\.github/workflows/)' <<<"$FILES"; then APP=true; else APP=false; fi
+          else
+            echo "::warning::could not diff $BASE..HEAD; running the Mac job to be safe"
+            APP=true
+          fi
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          echo "Mac job needed: $APP" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  app:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      XCODE: "27.2"
+      XCODE_BUILD: "27B52"
+      # Test results, inside the checkout so the upload step can name it without an expression.
+      OUT: app-test-results
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # The same pinned Xcode as ios.yml (tools/check.py keeps the two pins equal). No fallback: the step
+      # fails when that Xcode is not on the image or reports another version or build id.
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          [ -d "/Applications/Xcode_${XCODE}.app" ] || { echo "::error::Xcode $XCODE is not on this image; installed:"; ls -d /Applications/Xcode* || true; exit 1; }
+          sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
+          V=$(xcodebuild -version)
+          echo "$V"
+          VER=$(printf '%s\n' "$V" | sed -n 's/^Xcode \([0-9][0-9.]*\)$/\1/p')
+          BID=$(printf '%s\n' "$V" | sed -n 's/^Build version \([0-9A-Za-z]*\)$/\1/p')
+          [ "$VER" = "$XCODE" ] || { echo "::error::xcodebuild -version says Xcode '$VER', not the pinned $XCODE"; exit 1; }
+          [ "$BID" = "$XCODE_BUILD" ] || { echo "::error::Xcode $VER build '$BID' is not the pinned build $XCODE_BUILD"; exit 1; }
+      # The newest plain iOS runtime's iPhone, a Pro when there is one. Device-specific runtimes (their id
+      # ends in a device name) and the iPhone Duo are skipped.
+      - name: Pick a simulator
+        run: |
+          set -euo pipefail
+          DEV=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          plain = lambda runtime: re.search(r"\.iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
+          found = [(runtime, d) for runtime, group in devices.items() if plain(runtime) for d in group
+                   if d["name"].startswith("iPhone") and "Duo" not in d["name"]]
+          if not found:
+              sys.exit("::error::no plain iOS runtime with an iPhone simulator: " + ", ".join(sorted(devices)))
+          version = lambda runtime: [int(n or 0) for n in plain(runtime).groups()]
+          found.sort(key=lambda pair: (version(pair[0]), pair[1]["name"].endswith(" Pro"), pair[1]["name"]))
+          runtime, device = found[-1]
+          print(device["udid"])
+          print(runtime, device["name"], file=sys.stderr)')
+          echo "DEV=$DEV" >> "$GITHUB_ENV"
+      # Simulator builds need no certificate: Xcode gives them a local ad-hoc signature, and no team is set.
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project App/Roundsmith.xcodeproj -scheme Roundsmith \
+            -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd"
+      - name: Unit and UI tests
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT"
+          xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
+            -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
+            -parallel-testing-enabled NO -resultBundlePath "$OUT/Roundsmith.xcresult"
+      # Runs after failed tests too, so the artifact of a red run has the screenshots and the summary, which
+      # can be read without a Mac (the result bundle cannot).
+      - name: Export screenshots and summary
+        if: always()
+        run: |
+          set -euo pipefail
+          [ -d "$OUT/Roundsmith.xcresult" ] || { echo "no result bundle (the tests did not run); nothing to export"; exit 0; }
+          xcrun xcresulttool get test-results summary --path "$OUT/Roundsmith.xcresult" > "$OUT/summary.json"
+          mkdir -p "$OUT/screenshots"
+          xcrun xcresulttool export attachments --path "$OUT/Roundsmith.xcresult" --output-path "$OUT/screenshots"
+      # A pass is counted, not assumed: at least one unit test and one UI test passed, none failed, and the
+      # UI test's screenshot is in the artifact.
+      - name: Count tests and screenshots
+        run: |
+          set -euo pipefail
+          SHOTS=$(find "$OUT/screenshots" -type f -name '*.png' | wc -l | tr -d ' ')
+          python3 - "$OUT/summary.json" "$SHOTS" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          summary = json.load(open(sys.argv[1]))
+          shots = int(sys.argv[2])
+          counts = {key: summary[key] for key in ("passedTests", "failedTests", "skippedTests")}
+          line = "{passedTests} passed, {failedTests} failed, {skippedTests} skipped".format(**counts) + f", {shots} screenshot(s)"
+          if summary.get("result") != "Passed" or counts["failedTests"] != 0:
+              sys.exit(f"::error::app tests did not pass: {line} (result {summary.get('result')})")
+          if counts["passedTests"] < 2:
+              sys.exit(f"::error::expected at least one unit test and one UI test to pass: {line}")
+          if shots < 1:
+              sys.exit(f"::error::the UI test left no screenshot in the result bundle: {line}")
+          print(f"App tests PASS: {line}")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: app-test-results
+          path: app-test-results/
+          if-no-files-found: warn
