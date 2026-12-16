@@ -20,7 +20,8 @@ public enum EnginePhase: Codable, Sendable, Equatable {
 public struct EngineSnapshot: Codable, Sendable, Equatable {
     public internal(set) var plan: ExpandedWorkout
     public internal(set) var phase: EnginePhase
-    /// Events up to and including this time have been handed out.
+    /// Events up to and including this time have been handed out. It moves when events are handed out
+    /// and on start, resume, skip, back and finish.
     public internal(set) var eventCursor: Date?
 }
 

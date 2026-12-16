@@ -96,7 +96,7 @@ Each command catches up to the clock first, then acts, and returns the events th
 An `EngineEvent` is a time and a kind: `stepStarted(step)`, `countdown(secondsLeft:stepIndex:)` or `workoutFinished`.
 
 - Countdown ticks are due 3, 2 and 1 seconds before the end of every step. A tick that would fall on or before the step's start is left out: a 3-second step has ticks 2 and 1, a 1-second step has none.
-- Each event is handed out once. The cursor moves forward only, so a clock that steps backwards repeats nothing.
+- Each event is handed out once. The cursor moves forward only, so a clock that steps backwards repeats nothing. The cursor moves only when events are handed out, so the snapshot is unchanged between events.
 - After a long suspension `advance()` returns every event that came due, oldest first, each with the time it was due. A listener drops the ones that are too old to act on.
 - `skip()` and `back()` return a `stepStarted` for the step they land on, also while paused. `resume()` returns nothing.
 - `upcomingEvents(limit:)` lists the events still to come from now to the end, while running. It is empty in every other phase.
@@ -104,6 +104,8 @@ An `EngineEvent` is a time and a kind: `stepStarted(step)`, `countdown(secondsLe
 ### Restore
 
 `engine.snapshot` is `Codable`. Save it when it changes; after a relaunch build `WorkoutEngine(snapshot:clock:)` and call `advance()`. The snapshot holds the expanded workout, so it does not depend on the saved workout. It is the app's own data, not an import format: it has no version, and a snapshot that does not decode is discarded. Its dates are wall-clock dates, so the app's clock must be the wall clock.
+
+Known limit: the engine trusts its clock. If the phone's wall clock is changed during a workout, the workout moves with it: forwards skips ahead, backwards rewinds the display without repeating cues. Guarding against that belongs in the app's clock (anchor the wall time to a monotonic reading), not in the engine.
 
 ## How the app sits on Core
 

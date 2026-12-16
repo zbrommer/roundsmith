@@ -199,6 +199,13 @@ import Testing
     }
 }
 
+/// The hand-computed total time and step count of one starter template.
+struct TemplateTotal: Sendable {
+    let name: String
+    let seconds: Int
+    let steps: Int
+}
+
 @Suite struct StarterTemplateTests {
     @Test func namesAreWeekOneToEightThenEasyDay() {
         #expect(StarterTemplates.all.map(\.name) == [
@@ -217,16 +224,22 @@ import Testing
     //   easy day: 330 + 1200 + 330 = 1860
     // Steps: 5 warm-up + (2 * rounds - 1) + 5 cool-down.
     @Test(arguments: [
-        ("Week 1", 1290, 21), ("Week 2", 1290, 21), ("Week 3", 1320, 25), ("Week 4", 1320, 25),
-        ("Week 5", 1365, 29), ("Week 6", 1420, 29), ("Week 7", 1470, 33), ("Week 8", 1530, 33),
-        ("Easy day", 1860, 11),
+        TemplateTotal(name: "Week 1", seconds: 1290, steps: 21),
+        TemplateTotal(name: "Week 2", seconds: 1290, steps: 21),
+        TemplateTotal(name: "Week 3", seconds: 1320, steps: 25),
+        TemplateTotal(name: "Week 4", seconds: 1320, steps: 25),
+        TemplateTotal(name: "Week 5", seconds: 1365, steps: 29),
+        TemplateTotal(name: "Week 6", seconds: 1420, steps: 29),
+        TemplateTotal(name: "Week 7", seconds: 1470, steps: 33),
+        TemplateTotal(name: "Week 8", seconds: 1530, steps: 33),
+        TemplateTotal(name: "Easy day", seconds: 1860, steps: 11),
     ])
-    func totalTimeAndStepCount(_ expected: (String, Int, Int)) throws {
-        let (name, seconds, steps) = expected
+    func totalTimeAndStepCount(_ expected: TemplateTotal) throws {
+        let name = expected.name
         let workout = try #require(StarterTemplates.all.first { $0.name == name })
         let plan = workout.expanded()
-        #expect(plan.totalSeconds == seconds)
-        #expect(plan.steps.count == steps)
+        #expect(plan.totalSeconds == expected.seconds)
+        #expect(plan.steps.count == expected.steps)
         #expect(workout.validate() == [])
     }
 
