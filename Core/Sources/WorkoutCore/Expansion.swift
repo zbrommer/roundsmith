@@ -38,7 +38,7 @@ extension Workout {
     /// - a repeat block with 0 or fewer rounds, or 0 or fewer work seconds, is left out;
     /// - rest of 0 or fewer seconds means no rest steps;
     /// - a blank step or exercise name (or an empty exercise list) becomes the kind's default name;
-    /// - a duration above `WorkoutCore.maxStepSeconds` and rounds above `WorkoutCore.maxRounds` are cut to those limits.
+    /// - a duration above `WorkoutModel.maxStepSeconds` and rounds above `WorkoutModel.maxRounds` are cut to those limits.
     /// Names are trimmed of surrounding whitespace. A workout with nothing left has no steps and a total of 0.
     public func expanded() -> ExpandedWorkout {
         var steps: [TimedStep] = []
@@ -46,7 +46,7 @@ extension Workout {
 
         func add(name: String, kind: StepKind, tip: String?, seconds: Int, blockIndex: Int, round: Int?, roundCount: Int?) {
             let trimmed = name.trimmedName
-            let length = min(seconds, WorkoutCore.maxStepSeconds)
+            let length = min(seconds, WorkoutModel.maxStepSeconds)
             steps.append(TimedStep(
                 index: steps.count,
                 name: trimmed.isEmpty ? kind.defaultName : trimmed,
@@ -69,7 +69,7 @@ extension Workout {
                     blockIndex: blockIndex, round: nil, roundCount: nil)
             case .repeating(let repeatBlock):
                 guard repeatBlock.rounds > 0, repeatBlock.workSeconds > 0 else { continue }
-                let rounds = min(repeatBlock.rounds, WorkoutCore.maxRounds)
+                let rounds = min(repeatBlock.rounds, WorkoutModel.maxRounds)
                 for round in 1...rounds {
                     let exercise = repeatBlock.exercises.isEmpty ? "" : repeatBlock.exercises[(round - 1) % repeatBlock.exercises.count]
                     add(name: exercise, kind: .work, tip: nil, seconds: repeatBlock.workSeconds,

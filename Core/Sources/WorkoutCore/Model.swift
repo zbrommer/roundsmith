@@ -99,7 +99,7 @@ public enum WorkoutBlock: Codable, Sendable, Hashable {
 /// A workout: a name and an ordered list of blocks.
 ///
 /// JSON form: `{"version": 1, "name": "...", "blocks": [...]}`. A missing `version` reads as 1; a version
-/// above `WorkoutCore.modelVersion` (or below 1) is a decoding error.
+/// above `WorkoutModel.modelVersion` (or below 1) is a decoding error.
 public struct Workout: Codable, Sendable, Hashable {
     public var name: String
     public var blocks: [WorkoutBlock]
@@ -118,11 +118,11 @@ public struct Workout: Codable, Sendable, Hashable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        guard version >= 1, version <= WorkoutCore.modelVersion else {
+        guard version >= 1, version <= WorkoutModel.modelVersion else {
             throw DecodingError.dataCorruptedError(
                 forKey: .version,
                 in: container,
-                debugDescription: "Workout version \(version) is not supported (this build reads up to \(WorkoutCore.modelVersion))"
+                debugDescription: "Workout version \(version) is not supported (this build reads up to \(WorkoutModel.modelVersion))"
             )
         }
         self.name = try container.decode(String.self, forKey: .name)
@@ -131,7 +131,7 @@ public struct Workout: Codable, Sendable, Hashable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(WorkoutCore.modelVersion, forKey: .version)
+        try container.encode(WorkoutModel.modelVersion, forKey: .version)
         try container.encode(name, forKey: .name)
         try container.encode(blocks, forKey: .blocks)
     }

@@ -11,11 +11,11 @@ public struct ValidationIssue: Sendable, Hashable {
         case emptyStepName
         /// A step's duration, or a repeat block's work time, is zero or negative.
         case durationNotPositive
-        /// A duration is above `WorkoutCore.maxStepSeconds`.
+        /// A duration is above `WorkoutModel.maxStepSeconds`.
         case durationTooLong
         /// A repeat block has zero or negative rounds.
         case roundsNotPositive
-        /// A repeat block has more than `WorkoutCore.maxRounds` rounds.
+        /// A repeat block has more than `WorkoutModel.maxRounds` rounds.
         case tooManyRounds
         /// A repeat block's rest time is negative (0 is allowed and means no rest).
         case restNegative
@@ -62,20 +62,20 @@ extension Workout {
                 if step.seconds <= 0 {
                     issues.append(ValidationIssue(.durationNotPositive, blockIndex: index))
                 }
-                if step.seconds > WorkoutCore.maxStepSeconds {
+                if step.seconds > WorkoutModel.maxStepSeconds {
                     issues.append(ValidationIssue(.durationTooLong, blockIndex: index))
                 }
             case .repeating(let repeatBlock):
                 if repeatBlock.rounds <= 0 {
                     issues.append(ValidationIssue(.roundsNotPositive, blockIndex: index))
                 }
-                if repeatBlock.rounds > WorkoutCore.maxRounds {
+                if repeatBlock.rounds > WorkoutModel.maxRounds {
                     issues.append(ValidationIssue(.tooManyRounds, blockIndex: index))
                 }
                 if repeatBlock.workSeconds <= 0 {
                     issues.append(ValidationIssue(.durationNotPositive, blockIndex: index))
                 }
-                if repeatBlock.workSeconds > WorkoutCore.maxStepSeconds || repeatBlock.restSeconds > WorkoutCore.maxStepSeconds {
+                if repeatBlock.workSeconds > WorkoutModel.maxStepSeconds || repeatBlock.restSeconds > WorkoutModel.maxStepSeconds {
                     issues.append(ValidationIssue(.durationTooLong, blockIndex: index))
                 }
                 if repeatBlock.restSeconds < 0 {
