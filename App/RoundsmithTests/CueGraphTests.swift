@@ -159,7 +159,7 @@ struct CueGraphTests {
 
     @Test func aPhraseLongerThanItsLimitIsCutAndFaded() throws {
         let (engine, graph) = try makeGraph()
-        graph.setSpeech(["long": [Float](repeating: 0.5, count: frame(2))])
+        graph.setSpeech(["long": ToneSynth.tone(frequency: 440, seconds: 2, sampleRate: rate)])
         graph.schedule([], immediate: Cue(at: now, sound: .speech("long"), maxDuration: 0.5), now: now, latency: 0)
         let samples = try render(engine, seconds: 1.5)
 

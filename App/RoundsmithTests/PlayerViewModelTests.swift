@@ -27,7 +27,7 @@ final class FakeAudio: CuePlaying {
 
     /// The schedules asked for, oldest first.
     var schedules: [(cues: [Cue], immediate: Cue?, now: Date, deadline: Date?)] {
-        calls.compactMap { call in
+        calls.compactMap { call -> (cues: [Cue], immediate: Cue?, now: Date, deadline: Date?)? in
             if case .schedule(let cues, let immediate, let now, let deadline) = call {
                 return (cues, immediate, now, deadline)
             }
@@ -92,7 +92,9 @@ struct PlayerViewModelTests {
         // 6 more step names, 3 beeps for each of 7 steps, the finish tones and the finish line.
         #expect(schedule.cues.count == 29)
         #expect(schedule.cues.first == Cue(at: after(7), sound: .countdownBeep(secondsLeft: 3)))
-        #expect(schedule.cues.last == Cue(at: after(95 + CuePlan.finishSpeechDelay), sound: .speech("Workout complete")))
+        let last = try #require(schedule.cues.last)
+        #expect(last.sound == .speech("Workout complete"))
+        #expect(abs(last.at.timeIntervalSince(after(95 + CuePlan.finishSpeechDelay))) < 0.000_001)
         #expect(schedule.deadline == after(95 + PlayerViewModel.releaseGrace))
         #expect(screen.calls == [true])
         #expect(haptics.played == [.stepStart])

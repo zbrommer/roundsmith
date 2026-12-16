@@ -68,7 +68,6 @@ struct PlayerView: View {
                 model.leave()
                 dismiss()
             }
-            .accessibilityIdentifier("player.confirmEnd")
             Button("Keep going", role: .cancel) {}
         }
     }
