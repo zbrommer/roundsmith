@@ -209,11 +209,16 @@ public struct WorkoutEngine: Sendable {
     }
 
     /// While running: hands out the events due since the cursor and finishes when the end date has passed.
+    /// The finish is itself an event due at the end date, so a phase change always comes with an event.
     private mutating func settle(at now: Date) -> [EngineEvent] {
         guard case .running(let endDate) = snapshot.phase else { return [] }
         let cursor = snapshot.eventCursor ?? now
         let events = timelineEvents(endDate: endDate, after: cursor, through: now)
-        snapshot.eventCursor = max(cursor, now)
+        // The cursor moves only when events are handed out, so the snapshot is unchanged between events
+        // and an owner that saves it on change does not save on every display tick.
+        if snapshot.eventCursor == nil || !events.isEmpty {
+            snapshot.eventCursor = max(cursor, now)
+        }
         if now >= endDate {
             snapshot.phase = .finished
         }

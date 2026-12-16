@@ -374,6 +374,19 @@ import Testing
         #expect(engine.advance() == [tick(2, step: 0, at: 8), tick(1, step: 0, at: 9), started(engine, 1, at: 10)])
     }
 
+    @Test func theSnapshotOnlyChangesWhenSomethingHappens() {
+        let clock = ManualClock(t0)
+        var engine = startedEngine(clock)
+        let atStart = engine.snapshot
+        clock.advance(by: 6.5)
+        #expect(engine.advance() == [])
+        #expect(engine.snapshot == atStart)
+        clock.advance(by: 0.5)
+        #expect(engine.advance() == [tick(3, step: 0, at: 7)])
+        #expect(engine.snapshot.eventCursor == after(7))
+        #expect(engine.snapshot != atStart)
+    }
+
     @Test func aClockThatGoesBackwardsRepeatsNothing() {
         let clock = ManualClock(t0)
         var engine = startedEngine(clock)
