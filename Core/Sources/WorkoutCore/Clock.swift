@@ -5,11 +5,39 @@ public protocol WorkoutClock: Sendable {
     var now: Date { get }
 }
 
-/// The device's wall clock. This is the only place `WorkoutCore` reads the real time.
+/// The device's wall clock. `WorkoutCore` reads the real time only here and in `AnchoredClock`.
 public struct SystemClock: WorkoutClock {
     public init() {}
 
     public var now: Date { Date() }
+}
+
+/// The wall clock, read once, then moved forward by a monotonic clock.
+///
+/// The player uses this, so that changing the phone's date, time or time zone during a workout moves
+/// nothing: `now` is the wall time at creation plus the time that has really passed since. The monotonic
+/// clock is `ContinuousClock`, which keeps counting while the phone sleeps. Make one per workout run.
+public struct AnchoredClock: WorkoutClock {
+    private let wallAtAnchor: Date
+    private let anchor: ContinuousClock.Instant
+    private let monotonic: @Sendable () -> ContinuousClock.Instant
+
+    /// - Parameters:
+    ///   - wall: the wall time now. Read once, here.
+    ///   - monotonic: the monotonic reading. Tests pass their own.
+    public init(
+        wall: Date = Date(),
+        monotonic: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
+        self.wallAtAnchor = wall
+        self.monotonic = monotonic
+        self.anchor = monotonic()
+    }
+
+    public var now: Date {
+        let elapsed = anchor.duration(to: monotonic()).components
+        return wallAtAnchor.addingTimeInterval(Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+    }
 }
 
 /// A clock that only moves when told to, for tests of the engine and of anything built on it.
