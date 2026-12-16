@@ -14,6 +14,7 @@ docs/ci-and-release.md describes every rule.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import plistlib
 import posixpath
@@ -67,9 +68,16 @@ CHECK_JOB_KEYS = {"runs-on", "timeout-minutes", "steps"}
 CHECK_JOB_COMMANDS = {"python3 --version", "swift --version"}
 CHECKOUT_WITH = ["persist-credentials: false"]
 WORKFLOW_KEYS = {"name", "on", "permissions", "concurrency", "jobs"}
-# The first step of every ios.yml job, exactly.
+# pr-check.yml runs for every PR to main and every push to main: no path or branch filter that could skip it.
+PR_CHECK_ON = ["pull_request:", "branches: [main]", "push:", "branches: [main]"]
+# Every ios.yml job starts with these four steps, in this order: the main-only guard (exactly this line),
+# the checkout, the Xcode selection (its script by SHA-256, so nothing can be slipped in before the check;
+# a deliberate edit of that script changes the hash here, in the same PR), and the check step.
 MAIN_GUARD = ('[ "$GITHUB_REF" = "refs/heads/main" ] || '
               '{ echo "::error::ios.yml builds releases from main only, not $GITHUB_REF"; exit 1; }')
+IOS_SELECT_XCODE_SHA256 = "be4fd79c7d76dcaa0d9b6b260f877b1f3097c1391bd78ffd1a89958fa0971ef1"
+IOS_JOB_KEYS = {"runs-on", "timeout-minutes", "env", "steps"}
+IOS_JOB_ENV = {"XCODE", "XCODE_BUILD"}
 
 TEXT_SUFFIXES = (".yml", ".yaml", ".swift", ".pbxproj", ".xcprivacy", ".plist", ".resolved", ".entitlements",
                  ".xcconfig")
@@ -385,6 +393,23 @@ def rule_top_permissions(repo: Repo) -> list[str]:
 EXPRESSION_PARENTS = {"env", "outputs", "concurrency"}
 
 
+def block_scalar_lines(text: str) -> set[int]:
+    """The line numbers of the content of every block scalar (`key: |` or `key: >`). What is written
+    there is text, whatever it looks like: `if: ...` or `env:` inside one is not a key."""
+    lines = text.splitlines()
+    inside: set[int] = set()
+    i = 0
+    while i < len(lines):
+        m = re.match(r"^(\s*(?:-\s+)*)[^\s#][^#]*:\s+[|>][+-]?\d*[+-]?\s*(?:#.*)?$", lines[i])
+        i += 1
+        if not m:
+            continue
+        while i < len(lines) and (not lines[i].strip() or indent_of(lines[i]) > len(m.group(1))):
+            inside.add(i + 1)
+            i += 1
+    return inside
+
+
 def rule_no_expression_in_run(repo: Repo) -> list[str]:
     fails = []
     for path in repo.workflows():
@@ -400,6 +425,7 @@ def rule_no_expression_in_run(repo: Repo) -> list[str]:
         # `env:`, `outputs:` or `concurrency:`. Anything else (`shell:`, an action input, a continuation
         # line) could carry a script this rule does not read.
         lines = text.splitlines()
+        scalars = block_scalar_lines(text)
         for index, line in enumerate(lines):
             number = index + 1
             # Every line, a line that starts with `#` too: inside a block scalar it is content, and GitHub
@@ -407,7 +433,8 @@ def rule_no_expression_in_run(repo: Repo) -> list[str]:
             if "${{" not in line or number in in_run:
                 continue
             m = re.match(r"^\s*(?:-\s+)?([\w-]+):\s+\S", line)
-            if not m or not (m.group(1) == "if" or parent_key(lines, index) in EXPRESSION_PARENTS):
+            if (not m or number in scalars
+                    or not (m.group(1) == "if" or parent_key(lines, index) in EXPRESSION_PARENTS)):
                 fails.append(f"{path}:{number}: `${{{{ }}}}` is allowed only in `if:` and directly under "
                              "`env:`, `outputs:` or `concurrency:`")
     return fails
@@ -523,9 +550,20 @@ def is_check_step(step: dict[str, Field]) -> bool:
             and scalar(step["env"]) == [CHECK_ENV])
 
 
+def is_checkout(step: dict[str, Field]) -> bool:
+    """The checkout of the commit under test: no `ref:` or `repository:` that would fetch another one."""
+    return (set(step) == {"uses", "with"} and step["uses"][0].startswith("actions/checkout@")
+            and scalar(step["with"]) == CHECKOUT_WITH)
+
+
+def script_hash(field: Field) -> str:
+    return hashlib.sha256("\n".join(scalar(field)).encode("utf-8")).hexdigest()
+
+
 def rule_judge(repo: Repo) -> list[str]:
-    """The check cannot be switched off from a workflow: both workflows run it as written, a failed step
-    always fails its job, and every ios.yml job starts by refusing any ref but main."""
+    """The check cannot be switched off from a workflow: pr-check.yml runs it for every PR and push to main,
+    every ios.yml job runs it before anything else that could change it, a failed step always fails its
+    job, and every ios.yml job starts by refusing any ref but main."""
     fails = []
     for path in repo.workflows():
         text = repo.files[path]
@@ -541,30 +579,40 @@ def rule_judge(repo: Repo) -> list[str]:
             fails.append(f"{path}: the top-level keys must be among {sorted(WORKFLOW_KEYS)} (a workflow-wide "
                          "`env:` or `defaults:` reaches the check step)")
         jobs = workflow_jobs(text)
-        if not jobs or any(steps is None for steps in jobs.values()):
+        if top is None or not jobs or any(steps is None for steps in jobs.values()):
             fails.append(f"{path}: the jobs and their steps could not be read")
             continue
-        checks = sum(is_check_step(step) for steps in jobs.values() for step in steps)
-        if checks != 1:
-            fails.append(f"{path}: needs exactly one step that is `run: {CHECK_COMMAND}` with `env:` "
-                         f"`{CHECK_ENV}` and no other key but `name:`, found {checks}")
+        bodies = {name: fields(body) or {} for name, (_, body) in (fields(top["jobs"][1]) or {}).items()}
         if path == IOS:
             for name, steps in jobs.items():
-                first = steps[0] if steps else {}
+                job = bodies[name]
+                env = fields(job["env"][1]) if "env" in job else {}
+                if not set(job) <= IOS_JOB_KEYS or env is None or not set(env) <= IOS_JOB_ENV:
+                    fails.append(f"{path}: job `{name}` may have only the keys {sorted(IOS_JOB_KEYS)}, and in its "
+                                 f"`env:` only {sorted(IOS_JOB_ENV)} (no `if:`; no variable that reaches the check)")
+                first, checkout, select, check = (steps + [{}, {}, {}, {}])[:4]
                 if not ({"run"} <= set(first) <= {"name", "run"} and scalar(first["run"]) == [MAIN_GUARD]):
                     fails.append(f"{path}: the first step of job `{name}` must be the main-only guard, exactly: "
                                  f"{MAIN_GUARD}")
+                if not is_checkout(checkout):
+                    fails.append(f"{path}: the second step of job `{name}` must be the checkout with {CHECKOUT_WITH}")
+                if not ({"run"} <= set(select) <= {"name", "run"} and script_hash(select["run"]) == IOS_SELECT_XCODE_SHA256):
+                    fails.append(f"{path}: the third step of job `{name}` must be the Xcode selection, unchanged "
+                                 "(IOS_SELECT_XCODE_SHA256 in tools/check.py is the SHA-256 of its script)")
+                if not is_check_step(check):
+                    fails.append(f"{path}: the fourth step of job `{name}` must be `run: {CHECK_COMMAND}` with "
+                                 f"`env:` `{CHECK_ENV}` and no other key but `name:`")
             continue
-        job = fields(fields(top["jobs"][1])["check"][1]) if top and "check" in jobs else None
-        if job is None or set(job) != CHECK_JOB_KEYS or not any(is_check_step(step) for step in jobs["check"]):
+        if scalar(top.get("on", ("", []))) != PR_CHECK_ON:
+            fails.append(f"{path}: `on:` must be exactly {PR_CHECK_ON} (a path or branch filter skips the check)")
+        job = bodies.get("check")
+        if not job or set(job) != CHECK_JOB_KEYS or not any(is_check_step(step) for step in jobs["check"]):
             fails.append(f"{path}: the job `check` must hold the check step and exactly the keys "
                          f"{sorted(CHECK_JOB_KEYS)} (no `if:`, `needs:` or `env:`)")
             continue
         for step in jobs["check"]:
-            checkout = (set(step) == {"uses", "with"} and step["uses"][0].startswith("actions/checkout@")
-                        and scalar(step["with"]) == CHECKOUT_WITH)
             prints = {"run"} <= set(step) <= {"name", "run"} and set(scalar(step["run"])) <= CHECK_JOB_COMMANDS
-            if not (is_check_step(step) or checkout or prints):
+            if not (is_check_step(step) or is_checkout(step) or prints):
                 fails.append(f"{path}: besides the check step, the job `check` may hold only the checkout (with "
                              f"{CHECKOUT_WITH}) and steps that run {sorted(CHECK_JOB_COMMANDS)}; a step before "
                              f"the check could change what it judges (step keys: {sorted(step)})")
@@ -749,7 +797,12 @@ def rule_background_modes(repo: Repo) -> list[str]:
         except Exception as error:  # plistlib raises several unrelated types on a bad file
             fails.append(f"{path}: not a readable property list ({error})")
             continue
-        declared = plist.get("UIBackgroundModes", []) if isinstance(plist, dict) else None
+        if not isinstance(plist, dict):
+            # Bundled data with an array at the top cannot declare a mode; it only must not pretend to.
+            if "UIBackgroundModes" in repo.files[path]:
+                fails.append(f"{path}: UIBackgroundModes appears somewhere this check does not read")
+            continue
+        declared = plist.get("UIBackgroundModes", [])
         if not isinstance(declared, list) or not all(isinstance(mode, str) for mode in declared):
             fails.append(f"{path}: UIBackgroundModes must be an array of strings at the top level of a dictionary")
         elif repo.files[path].count("UIBackgroundModes") != ("UIBackgroundModes" in plist):
@@ -757,9 +810,14 @@ def rule_background_modes(repo: Repo) -> list[str]:
         else:
             modes |= set(declared)
     for path in sorted(repo.files):
-        if path.endswith((".yml", ".yaml", ".xcconfig")) and "UIBackgroundModes" in repo.files[path]:
+        if not path.endswith((".yml", ".yaml", ".xcconfig")):
+            continue
+        if "UIBackgroundModes" in repo.files[path]:
             fails.append(f"{path}: UIBackgroundModes set outside the project file and an Info.plist (a build "
                          "setting on a command line or in an .xcconfig), where this check does not read it")
+        if re.search(r"(?<![A-Z_])INFOPLIST_FILE(?![A-Z_])", repo.files[path]):
+            fails.append(f"{path}: INFOPLIST_FILE set outside the project file (on a command line or in an "
+                         ".xcconfig), so the Info.plist it names would not be read")
     if modes - BACKGROUND_MODES:
         fails.append(f"App/: background mode {sorted(modes - BACKGROUND_MODES)}; only `audio` is allowed, "
                      "for spoken cues with the screen locked")
@@ -871,6 +929,10 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             PR_CHECK, hash_line("${{ github.event.pull_request.title }}", "env"))),
         ("an expression on a # line of a block scalar under with:", append(
             IOS, hash_line("${{ inputs.version }}", "with"))),
+        ("an expression in a block scalar on a line that looks like if:", append(
+            IOS, "      - uses: ./local-action\n        with:\n          script: |\n            if: ${{ inputs.version }}\n")),
+        ("an expression in a block scalar under a line that looks like env:", append(
+            IOS, "      - uses: ./local-action\n        with:\n          script: |\n            env:\n              X: ${{ inputs.version }}\n")),
     ]),
     ("timeout-minutes on every job", rule_job_timeouts, [
         ("a job without a timeout", sub(PR_CHECK, r"^    timeout-minutes: \d+\n", "")),
@@ -930,6 +992,21 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "        run: |\n          exit 0\n          python3 tools/check.py")),
         ("the check step removed from pr-check.yml", sub(
             PR_CHECK, r'^      - name: Check\n        env:\n          CHECK_REQUIRE_SWIFT: "1"\n        run: .*\n', "")),
+        ("pr-check.yml skips every path", sub(PR_CHECK, r"^(  pull_request:\n)", r"\1    paths-ignore: ['**']\n")),
+        ("pr-check.yml on a branch that does not exist", sub(PR_CHECK, r"^(  pull_request:\n    branches: )\[main\]", r"\1[never]")),
+        ("the release job's env reaches the check", sub(IOS, r"^(      XCODE_BUILD: .*\n)", r"\1      BASH_ENV: tools/setup.sh\n")),
+        ("a release step rewrites the check before it runs", sub(
+            IOS, r"^(      - name: Check\n)", r"      - run: git checkout HEAD~1 -- tools/check.py\n\1")),
+        ("the Xcode selection also rewrites the check", sub(
+            IOS, r"^(          set -euo pipefail\n)", r"\1          git checkout HEAD~1 -- tools/check.py\n")),
+        ("the release check after the upload", lambda r: r.edit(IOS, lambda t: (
+            lambda step: t.replace(step, "") + step)(re.search(r"      - name: Check\n(?:        .*\n)+", t).group(0)))),
+        ("the release check in a second job that is skipped", lambda r: r.edit(IOS, lambda t: (
+            lambda step, guard: t.replace(step, "") + "\n  judge:\n    if: false\n    runs-on: xcode-27\n"
+            "    timeout-minutes: 5\n    steps:\n" + guard + step)(
+                re.search(r"      - name: Check\n(?:        .*\n)+", t).group(0),
+                re.search(r"      - name: Only from main\n(?:        .*\n|          .*\n)+", t).group(0)))),
+        ("the release checks out another ref", sub(IOS, r"^(          persist-credentials: false\n)", r"\1          ref: x\n")),
         ("the check step removed from ios.yml", sub(
             IOS, r'^      - name: Check\n        env:\n          CHECK_REQUIRE_SWIFT: "1"\n        run: .*\n', "")),
         ("the check step skipped", sub(PR_CHECK, r"^(      - name: Check\n)", r"\1        if: false\n")),
@@ -1041,6 +1118,12 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a mode on the release command line", sub(
             IOS, r"CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_ALLOWED=NO INFOPLIST_KEY_UIBackgroundModes=fetch")),
         ("a mode in an .xcconfig", add("App/Config.xcconfig", "INFOPLIST_KEY_UIBackgroundModes = fetch\n")),
+        ("another Info.plist on the release command line", sub(
+            IOS, r"CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_ALLOWED=NO INFOPLIST_FILE=Config/Info.plist")),
+        ("another Info.plist in an .xcconfig", add("App/Config.xcconfig", "INFOPLIST_FILE = ../Config/Info.plist\n")),
+        ("a mode in a property list with an array at the top", add(
+            "App/Roundsmith/Data.plist", '<plist version="1.0"><array><dict><key>UIBackgroundModes</key>'
+            "<array><string>fetch</string></array></dict></array></plist>\n")),
     ]),
     ("no entitlements", rule_no_entitlements, [
         ("an entitlements file in the app folder", lambda r: r.track("App/Roundsmith/Roundsmith.entitlements")),
@@ -1069,6 +1152,8 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             r.put("App/Roundsmith/Info.plist", info_plist("<array><string>audio</string></array>")))),
         ("audio in a partial plist beside the app folder", lambda r: setting("INFOPLIST_FILE = \"Roundsmith-Info.plist\";")(
             r.put("App/Roundsmith-Info.plist", info_plist("<array><string>audio</string></array>")))),
+        ("bundled data with an array at the top", add(
+            "App/Roundsmith/Templates.plist", '<plist version="1.0"><array><string>Tabata</string></array></plist>\n')),
         ("an Info.plist without background modes", add(
             "App/Roundsmith/Info.plist", '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n')),
     ]),
