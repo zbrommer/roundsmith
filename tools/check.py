@@ -75,6 +75,34 @@ KEEP_ALIVE_SYMBOLS = (
     r"\binterruptSpokenAudioAndMixWithOthers\b",
 )
 
+# Saved workouts. The one file that may make a SwiftData container or configuration; everything else, tests
+# included, gets its container from it.
+STORE_FACTORY = "App/Roundsmith/Storage/StoreFactory.swift"
+# Version 1 of the store's schema, and the SHA-256 of its text with LF newlines. The file is frozen: phones
+# hold stores of this shape, and no V1 store file can be committed to prove a later build still opens one
+# (a later test regenerates a V1 store from the types in this file). A change to what is stored is a new
+# schema file and a migration stage; a deliberate edit of this file changes the hash here, in the same PR,
+# where the reviewer reads it.
+SCHEMA_V1 = "App/Roundsmith/Storage/SchemaV1.swift"
+SCHEMA_V1_SHA256 = "c080260a4125fd31e055f3bd93ec5ad0f7a7b3fd030cf7332f21b9b34c4cdc47"
+# Other ways to reach a persistent store or iCloud that the app never uses.
+STORE_SYMBOLS = (
+    r"\bDataStoreConfiguration\b", r"\bNSPersistent\w*", r"\bNSManagedObject\w*",
+    r"\bCK(?:Container|Database|Record|SyncEngine)\w*", r"\bNSUbiquitous\w*", r"[Uu]biquit(?:y|ous)\w*",
+)
+# Calls that wipe a whole store.
+STORE_WIPE_SYMBOLS = (r"\bdeleteAllData\b", r"\.erase\s*\(", r"\bdestroyPersistentStore\b")
+# APIs on Apple's required-reason list. The privacy manifest declares none, so the app's code names none.
+# A tripwire, not a proof: it knows these spellings only.
+REQUIRED_REASON_SYMBOLS = (
+    r"\bNSUserDefaults\b", r"\bUserDefaults\b", r"\bAppStorage\b",
+    r"\bsystemUptime\b", r"\bmach_absolute_time\b",
+    r"\bcreationDate\b", r"\bmodificationDate\b", r"\bcreationDateKey\b", r"\bcontentModificationDateKey\b",
+    r"\bfstat\b", r"\bgetattrlist\w*", r"\bstatfs\b", r"\bstatvfs\b", r"\bfstatfs\b", r"\bfstatvfs\b",
+    r"\bsystemFreeSize\b", r"\bsystemSize\b", r"\bvolumeAvailableCapacity\w*", r"\bvolumeTotalCapacity\w*",
+    r"\bactiveInputModes\b",
+)
+
 # The judge: the step that runs this file, written exactly like this in both workflows.
 CHECK_COMMAND = "python3 tools/check.py"
 CHECK_ENV = 'CHECK_REQUIRE_SWIFT: "1"'
@@ -911,6 +939,89 @@ def rule_no_entitlements(repo: Repo) -> list[str]:
     return fails
 
 
+def rule_swiftdata_local(repo: Repo) -> list[str]:
+    """SwiftData containers and configurations are made in one file, and there every configuration says
+    `cloudKitDatabase: .none`. The no-entitlements rule is the real lock (without an iCloud container
+    nothing can sync); this is the second, so adding the entitlement later would still sync nothing."""
+    fails = []
+    sources = repo.under("App/", ".swift")
+    for path in sources:
+        for number, line in enumerate(repo.files[path].splitlines(), 1):
+            code = swift_code(line)
+            if path != STORE_FACTORY:
+                if re.search(r"\bModelConfiguration\b", code):
+                    fails.append(f"{path}:{number}: `ModelConfiguration` outside {STORE_FACTORY}; every store, in "
+                                 "tests too, comes from StoreFactory")
+                if re.search(r"\bModelContainer\s*\(|\.modelContainer\s*\(", code):
+                    fails.append(f"{path}:{number}: a container is made outside {STORE_FACTORY}; every store, in "
+                                 "tests too, comes from StoreFactory")
+                # Elsewhere the type may only be named as a type: `: ModelContainer` or `-> ModelContainer`,
+                # with nothing after it that could build one (`= try .init(...)`, `.init`, a call).
+                for m in re.finditer(r"\bModelContainer\b", code):
+                    before, after = code[:m.start()], code[m.end():]
+                    if not re.search(r"(?::|->)\s*$", before) or re.match(r"\s*[=(.]", after):
+                        fails.append(f"{path}:{number}: `ModelContainer` used as more than a type annotation "
+                                     f"outside {STORE_FACTORY}")
+                if re.search(r"\.init\s*\(\s*for\s*:", code):
+                    fails.append(f"{path}:{number}: `.init(for:` can make a container with a default (iCloud) "
+                                 f"configuration; make stores in {STORE_FACTORY}")
+                continue
+            words = len(re.findall(r"\bModelConfiguration\b", code))
+            calls = len(re.findall(r"\bModelConfiguration\(", code))
+            local = len(re.findall(r"\bcloudKitDatabase:\s*\.none\b", code))
+            if words != calls:
+                fails.append(f"{path}:{number}: `ModelConfiguration` must be followed by `(` (no `.init`, no alias, "
+                             "no type annotation), so this check reads every configuration")
+            if calls != local or len(re.findall(r"\bcloudKitDatabase\b", code)) != local:
+                fails.append(f"{path}:{number}: every `ModelConfiguration(` needs `cloudKitDatabase: .none` on the "
+                             "same line; the default is `.automatic`, which syncs to iCloud")
+            if re.search(r"\bModelContainer\s*\(", code):
+                if "migrationPlan:" not in code or "configurations:" not in code:
+                    fails.append(f"{path}:{number}: `ModelContainer(` needs `migrationPlan:` and `configurations:` "
+                                 "on the same line; without a configuration it gets a default (iCloud) one")
+                if "[]" in code:
+                    fails.append(f"{path}:{number}: `ModelContainer(` with `[]`: an empty list of configurations "
+                                 "gives a default (iCloud) one")
+            if re.search(r"\.init\s*\(", code):
+                fails.append(f"{path}:{number}: `.init(` in {STORE_FACTORY}; write the type's name so this check "
+                             "reads what is made")
+            if re.search(r"\.modelContainer\s*\(", code):
+                fails.append(f"{path}:{number}: `.modelContainer(` makes a container with a default configuration")
+    fails += swift_symbol_fails(repo, sources + repo.under("Core/", ".swift"), STORE_SYMBOLS,
+                                "reaches a persistent store or iCloud another way; workouts are stored through "
+                                f"{STORE_FACTORY} only, on the phone only")
+    return fails
+
+
+def rule_no_store_wipe(repo: Repo) -> list[str]:
+    return swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"), STORE_WIPE_SYMBOLS,
+                              "deletes every saved workout at once and cannot be undone; a workout is deleted "
+                              "only one at a time, by the user")
+
+
+def text_hash(text: str) -> str:
+    """SHA-256 of the text as UTF-8 with LF newlines, so a checkout with CRLF newlines gives the same hash."""
+    return hashlib.sha256(text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")).hexdigest()
+
+
+def rule_schema_v1_frozen(repo: Repo) -> list[str]:
+    if SCHEMA_V1 not in repo.files:
+        return [f"{SCHEMA_V1}: missing; it is the shape of the store on every phone and stays in the code"]
+    found = text_hash(repo.files[SCHEMA_V1])
+    if found != SCHEMA_V1_SHA256:
+        return [f"{SCHEMA_V1}: changed. Schema version 1 is frozen: add a new schema file and a migration "
+                "stage instead. The pin (SCHEMA_V1_SHA256 in tools/check.py) is the SHA-256 of the file's text "
+                f"as UTF-8 with LF newlines (not of its bytes on disk); this text hashes to {found}"]
+    return []
+
+
+def rule_no_required_reason_api(repo: Repo) -> list[str]:
+    return swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"),
+                              REQUIRED_REASON_SYMBOLS,
+                              "is on Apple's required-reason API list and the privacy manifest declares none; "
+                              "using it is a privacy manifest change the reviewer reads first")
+
+
 def rule_store_private(repo: Repo) -> list[str]:
     fails = [f"{path}: tracked; `store/` holds private notes and is never committed"
              for path in sorted(repo.paths) if path.startswith("store/")]
@@ -1244,6 +1355,89 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             IOS, r"CODE_SIGNING_ALLOWED=NO", "CODE_SIGNING_ALLOWED=NO CODE_SIGN_ENTITLEMENTS=App/iCloud.plist")),
         ("CODE_SIGN_ENTITLEMENTS in an .xcconfig", add("App/Config.xcconfig", "CODE_SIGN_ENTITLEMENTS = iCloud.plist\n")),
     ]),
+    ("SwiftData stores are made in one file and never sync", rule_swiftdata_local, [
+        ("a configuration without cloudKitDatabase", sub(STORE_FACTORY, r", cloudKitDatabase: \.none\)", ")")),
+        ("an automatic CloudKit database", sub(STORE_FACTORY, r"cloudKitDatabase: \.none", "cloudKitDatabase: .automatic")),
+        ("a private CloudKit database", sub(STORE_FACTORY, r"cloudKitDatabase: \.none",
+                                            'cloudKitDatabase: .private("iCloud.com.roundsmith.app")')),
+        (".none only in a comment", sub(STORE_FACTORY, r", cloudKitDatabase: \.none\)", ") // cloudKitDatabase: .none")),
+        ("the database on the next line", sub(STORE_FACTORY, r", cloudKitDatabase: \.none\)",
+                                              ",\n                cloudKitDatabase: .none)")),
+        ("a configuration through .init", sub(STORE_FACTORY, r"ModelConfiguration\(", "ModelConfiguration.init(")),
+        ("a configuration through an alias", append(STORE_FACTORY, "\ntypealias Config = ModelConfiguration\n")),
+        ("a second configuration that spans lines", sub(
+            STORE_FACTORY, r"^(\s*let configuration = ModelConfiguration\(.*)$",
+            r"\1; let other = ModelConfiguration(\n                url: url)")),
+        ("a container with an inferred configuration", sub(
+            STORE_FACTORY, r"configurations: configuration\)", "configurations: .init(url: url))")),
+        ("a container with no configurations", sub(STORE_FACTORY, r"configurations: configuration\)", "configurations: [])")),
+        ("a container without the configurations label", sub(STORE_FACTORY, r", configurations: configuration\)", ")")),
+        ("a container without the migration plan", sub(STORE_FACTORY, r"migrationPlan: RoundsmithMigrationPlan\.self, ", "")),
+        ("an inferred container in the factory", append(
+            STORE_FACTORY, "\nfunc other(schema: Schema) throws -> ModelContainer { try .init(for: schema) }\n")),
+        ("a configuration in a view", add(
+            "App/Roundsmith/Mutant.swift", "import SwiftData\nlet c = ModelConfiguration(cloudKitDatabase: .none)\n")),
+        ("a configuration in a test", add(
+            "App/RoundsmithTests/Mutant.swift", "import SwiftData\nlet c = ModelConfiguration(isStoredInMemoryOnly: true)\n")),
+        ("a container in the store", add(
+            "App/Roundsmith/Storage/Mutant.swift", "import SwiftData\nlet c = try ModelContainer(for: SavedWorkout.self)\n")),
+        ("a container in a test", add(
+            "App/RoundsmithTests/Mutant.swift", "import SwiftData\nlet c = try ModelContainer(for: SavedWorkout.self)\n")),
+        ("the container modifier on the scene", add(
+            "App/Roundsmith/Mutant.swift", "import SwiftUI\nlet s = WindowGroup { EmptyView() }.modelContainer(for: SavedWorkout.self)\n")),
+        ("an inferred container in a view model", add(
+            "App/Roundsmith/Mutant.swift", "import SwiftData\nlet c: ModelContainer = try .init(for: SavedWorkout.self)\n")),
+        ("an inferred container assigned later", add(
+            "App/Roundsmith/Mutant.swift", "import SwiftData\nlet c: ModelContainer\nc = try .init(for: SavedWorkout.self)\n")),
+        ("a container type passed around to be called", add(
+            "App/Roundsmith/Mutant.swift", "import SwiftData\nlet make = ModelContainer.self\n")),
+        ("a custom data store configuration", add(
+            "App/Roundsmith/Mutant.swift", "import SwiftData\nstruct Remote: DataStoreConfiguration {}\n")),
+        ("a Core Data CloudKit container", add(
+            "App/Roundsmith/Mutant.swift", 'let c = NSPersistentCloudKitContainer(name: "x")\n')),
+        ("the iCloud key-value store", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet s = NSUbiquitousKeyValueStore.default\n")),
+        ("an iCloud Drive folder", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet u = FileManager.default.url(forUbiquityContainerIdentifier: nil)\n")),
+        ("a CloudKit container in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "let c = CKContainer.default()\n")),
+    ]),
+    ("no call wipes the store", rule_no_store_wipe, [
+        ("deleteAllData on the container", add("App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContainer) { c.deleteAllData() }\n")),
+        ("erase on the container", add("App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContainer) throws { try c.erase() }\n")),
+        ("erase in a test", add("App/RoundsmithTests/Mutant.swift", "func reset(_ c: ModelContainer) throws { try c.erase () }\n")),
+        ("a destroyed Core Data store", add(
+            "App/Roundsmith/Mutant.swift", "try coordinator.destroyPersistentStore(at: url, type: .sqlite)\n")),
+    ]),
+    ("schema version 1 of the store is frozen", rule_schema_v1_frozen, [
+        ("a property added", sub(SCHEMA_V1, r"^(\s*)(var payloadVersion: Int = 1)$", r"\1\2\n\1var note: String = \"\"")),
+        ("a property renamed", sub(SCHEMA_V1, r"var sortOrder: Int = 0", "var position: Int = 0")),
+        ("a comment changed", sub(SCHEMA_V1, r"// FROZEN\.", "// Frozen.")),
+        ("the file deleted", lambda r: r.drop(SCHEMA_V1)),
+    ]),
+    ("no required-reason API while the privacy manifest declares none", rule_no_required_reason_api, [
+        ("UserDefaults in the app", add("App/Roundsmith/Mutant.swift", 'import Foundation\nUserDefaults.standard.set(true, forKey: "seeded")\n')),
+        ("AppStorage in a view", add("App/Roundsmith/Mutant.swift", 'import SwiftUI\nstruct V { @AppStorage("voice") var voice = true }\n')),
+        ("UserDefaults in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation\nlet d = UserDefaults.standard\n")),
+        ("system uptime", add("App/Roundsmith/Mutant.swift", "import Foundation\nlet t = ProcessInfo.processInfo.systemUptime\n")),
+        ("mach_absolute_time", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation\nlet t = mach_absolute_time()\n")),
+        ("a file's modification date", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet d = try FileManager.default.attributesOfItem(atPath: p)[.modificationDate]\n")),
+        ("a file's creation date key", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet v = try url.resourceValues(forKeys: [.creationDateKey])\n")),
+        ("a content modification date key", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet v = try url.resourceValues(forKeys: [.contentModificationDateKey])\n")),
+        ("free disk space", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet f = try FileManager.default.attributesOfFileSystem(forPath: p)[.systemFreeSize]\n")),
+        ("disk size", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet f = try FileManager.default.attributesOfFileSystem(forPath: p)[.systemSize]\n")),
+        ("available capacity", add(
+            "App/Roundsmith/Mutant.swift", "import Foundation\nlet v = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])\n")),
+        ("statfs", add("App/Roundsmith/Mutant.swift", "import Foundation\nvar s = statfs()\n")),
+        ("statvfs", add("App/Roundsmith/Mutant.swift", "import Foundation\nvar s = statvfs()\n")),
+        ("fstat", add("App/Roundsmith/Mutant.swift", "import Foundation\nfstat(fd, &info)\n")),
+        ("getattrlist", add("App/Roundsmith/Mutant.swift", "import Foundation\ngetattrlist(path, &list, &buffer, size, 0)\n")),
+        ("active keyboards", add("App/Roundsmith/Mutant.swift", "import UIKit\nlet m = UITextInputMode.activeInputModes\n")),
+    ]),
     ("store/ and signing material are not tracked", rule_store_private, [
         ("a tracked note", lambda r: r.track("store/eng/notes.md")),
         ("store/ not ignored", sub(".gitignore", r"^store/\s*$", "")),
@@ -1269,6 +1463,27 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("the session named in a comment in a view", add("App/Roundsmith/Mutant.swift", "// AVAudioSession lives in Audio/\nlet x = 1\n")),
         ("ducking with mixing in the audio layer", add(
             AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])\n")),
+    ]),
+    ("SwiftData stores are made in one file and never sync", rule_swiftdata_local, [
+        ("a container held as a property", add(
+            "App/Roundsmith/Storage/Mutant.swift", "import SwiftData\nfinal class Holder {\n    let container: ModelContainer\n"
+            "    init(container: ModelContainer, name: String) { self.container = container }\n}\n")),
+        ("a test that gets its container from the factory", add(
+            "App/RoundsmithTests/Mutant.swift", "func make() throws -> ModelContainer {\n"
+            "    try StoreFactory.container(at: .memory(name: \"t\"))\n}\n")),
+        ("iCloud named in a comment", add(
+            "App/Roundsmith/Mutant.swift", "// no ModelConfiguration, no CKContainer, no NSPersistentCloudKitContainer here\nlet x = 1\n")),
+        ("a view model built with .init(store:)", add(
+            "App/Roundsmith/Mutant.swift", "let model: WorkoutListViewModel = .init(store: store)\n")),
+    ]),
+    ("no call wipes the store", rule_no_store_wipe, [
+        ("a rollback of the context", add("App/Roundsmith/Storage/Mutant.swift", "func undo(_ c: ModelContext) { c.rollback() }\n")),
+    ]),
+    ("no required-reason API while the privacy manifest declares none", rule_no_required_reason_api, [
+        ("a row's own creation time", add(
+            "App/Roundsmith/Mutant.swift", "let createdAt = Date()\nlet updatedAt = createdAt\n")),
+        ("a file's size in a test", add(
+            "App/RoundsmithTests/Mutant.swift", "let size = try FileManager.default.attributesOfItem(atPath: path)[.size]\n")),
     ]),
     ("no other way to stay alive in the background", rule_no_keep_alive, [
         ("a background task named in a comment", add("App/Roundsmith/Mutant.swift", "// no BGTaskScheduler here\nlet x = 1\n")),

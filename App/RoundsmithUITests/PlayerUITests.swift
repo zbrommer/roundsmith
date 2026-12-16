@@ -1,6 +1,6 @@
 import XCTest
 
-/// Drives the starter list and the player. The app runs with silent test audio (the CI Mac has no audio
+/// Drives the workout list and the player. The app runs on a seeded store in memory and with silent test audio (the CI Mac has no audio
 /// device), so this proves layout, colours by step kind and the controls, and nothing about sound.
 final class PlayerUITests: XCTestCase {
     override func setUpWithError() throws {
@@ -10,7 +10,7 @@ final class PlayerUITests: XCTestCase {
     @MainActor
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-RoundsmithSilentAudio"]
+        app.launchArguments = ["-RoundsmithSilentAudio", "-RoundsmithMemoryStore"]
         app.launch()
         return app
     }
@@ -40,9 +40,9 @@ final class PlayerUITests: XCTestCase {
         let app = launch()
 
         // The list of starter workouts.
-        let week1 = app.buttons["template.Week 1"]
+        let week1 = app.buttons["workout.Week 1"]
         XCTAssertTrue(week1.waitForExistence(timeout: 30), "the starter list never appeared")
-        XCTAssertTrue(app.buttons["template.Easy day"].exists, "Easy day is missing from the list")
+        XCTAssertTrue(app.buttons["workout.Easy day"].exists, "Easy day is missing from the list")
         shoot(app, "01-templates")
 
         // The player, ready to start.
@@ -127,7 +127,7 @@ final class PlayerUITests: XCTestCase {
     func testClosingARunningWorkoutAsksFirst() throws {
         let app = launch()
 
-        let easyDay = app.buttons["template.Easy day"]
+        let easyDay = app.buttons["workout.Easy day"]
         XCTAssertTrue(easyDay.waitForExistence(timeout: 30), "the starter list never appeared")
         easyDay.tap()
         let start = app.buttons["player.start"]

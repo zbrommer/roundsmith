@@ -14,7 +14,7 @@ The last line says what happened:
 
 | Last line | Meaning |
 |---|---|
-| `check.py: PASS: 23 repo rules passed, 166 mutants caught, 8 allowed variants passed, 66 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
+| `check.py: PASS: 27 repo rules passed, 216 mutants caught, 15 allowed variants passed, 85 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
 | `check.py: PARTIAL: … Swift tests NOT run` (after `NOT a full run: Swift tests skipped`) | no `swift` here (the owner's PC); rules only, exit 0 |
 | `check.py: FAILED: …` | exit 1; the `FAIL:` lines above say why |
 
@@ -46,11 +46,21 @@ The last line says what happened:
 | audio in one place | `AVAudioSession`, `AVAudioEngine`, `AVSpeechSynthesizer`, `AVAudioPlayer…`, `AVPlayer`, `AudioServices…` in app or Core code outside `App/Roundsmith/Audio/` (test targets may name them); a `setCategory` line anywhere without `.mixWithOthers` on the same line, so write each call on one line |
 | no other keep-alive | `BGTask…`, `beginBackgroundTask`, `performExpiringActivity`, `CLLocationManager`, `.playAndRecord`, `.interruptSpokenAudioAndMixWithOthers` in `App/` or `Core/` |
 | no entitlements | a `.entitlements` file anywhere, or `CODE_SIGN_ENTITLEMENTS` in the project, an `.xcconfig` or a workflow |
+| SwiftData local | outside `App/Roundsmith/Storage/StoreFactory.swift` (test targets too): the word `ModelConfiguration`, `ModelContainer(`, `.modelContainer(`, `.init(for:`, and `ModelContainer` as anything but a type annotation (`: ModelContainer`, `-> ModelContainer`). In that file: a `ModelConfiguration` not followed by `(`, or on a line without `cloudKitDatabase: .none` once per configuration (so write each on one line); a `ModelContainer(` line without `migrationPlan:` and `configurations:`, or with `[]`; any `.init(`. Anywhere in `App/` or `Core/`: `DataStoreConfiguration`, `NSPersistent…`, `NSManagedObject…`, `CKContainer` and the like, `NSUbiquitous…`, a ubiquity container |
+| no store wipe | `deleteAllData`, `.erase(` or `destroyPersistentStore` in `App/` or `Core/` |
+| schema V1 frozen | `App/Roundsmith/Storage/SchemaV1.swift` missing, or its text not matching `SCHEMA_V1_SHA256` |
+| no required-reason API | `UserDefaults`, `AppStorage`, `systemUptime`, `mach_absolute_time`, file creation and modification dates (`creationDate`, `modificationDate`, `creationDateKey`, `contentModificationDateKey`), `fstat`, `getattrlist`, `statfs`, `statvfs`, `systemFreeSize`, `systemSize`, volume capacity keys, `activeInputModes` in `App/` or `Core/` |
 | private files | anything under `store/` tracked or about to be, `store/` not in `.gitignore`, a key or profile file |
 
 A new framework in the app means adding it to `APP_IMPORTS`. That edit is to `tools/check.py`, so it is a sensitive diff and the reviewer reads it. Networking, analytics and third-party modules never go on the list.
 
 The app has no entitlements, and the rule refuses any. An entitlement can switch on what no import shows: SwiftData starts syncing to iCloud as soon as the app has an iCloud container. Lifting the rule (for iCloud, HealthKit, or any capability) is the owner's decision before any code, like every change to the privacy rules.
+
+The SwiftData rule is the second lock, not the first. What rules iCloud out is that the app has no entitlements: without an iCloud container nothing can sync, whatever a configuration says. The rule makes sure that every store is made in one file with `cloudKitDatabase: .none` (the default is `.automatic`), so the store would stay local even if an entitlement were added one day. It compares text and knows the spellings above; it narrows, it does not prove.
+
+The schema pin is load-bearing. Phones hold stores in the shape of `SchemaV1.swift`. A store is a set of SQLite files and none can be committed as a fixture, so the test that a later build still opens a version 1 store writes one from the types in that file and reopens it through the migration plan. If the file were edited in place, that test would build the edited shape and pass while real stores failed to open. `SCHEMA_V1_SHA256` is the SHA-256 of the file's text as UTF-8 with LF newlines, not of its bytes on disk: a Windows checkout with `core.autocrlf=true` has CRLF on disk and the same hash. The failure message prints the hash of the text it found. Changing what is stored means a new schema file and a migration stage; the pin changes only in a PR whose reviewer agrees the file may change (before the first upload of a build that contains it, or never).
+
+The required-reason rule is a tripwire. The privacy manifest's `NSPrivacyAccessedAPITypes` is empty, which is true only while the app's own code calls none of the APIs on Apple's list. The rule knows the common spellings; the first card that needs one (settings in `UserDefaults`, for one) changes the manifest and this rule together, as a sensitive diff.
 
 The judge rule narrows how a workflow edit can switch the check off; it does not make the check tamper-proof. It compares text, so a harmless rewording of the check step, the guard or the `Select Xcode` script of `ios.yml` goes red too: change the constant in `tools/check.py` in the same PR (for the script, the new SHA-256 is that of its non-blank lines, each stripped, joined by newlines; `script_hash` computes it). An edit to `tools/check.py` itself can still remove a rule or a mutant, and nothing sets a floor under the counts in the last line. Both stay visible in two places: the diff, which is sensitive and read by the reviewer, and the last line, whose counts only go down when something was removed.
 
