@@ -133,8 +133,25 @@ struct WorkoutListViewModelTests {
         model.errorMessage = nil
         refusing.allFails = true
         model.reload()
-        #expect(model.errorMessage == "Could not save: cannot read")
+        #expect(model.loadError == "Could not save: cannot read")
+        #expect(model.errorMessage == nil)
         #expect(model.rows == rows)
+        refusing.allFails = false
+        model.reload()
+        #expect(model.loadError == nil)
+    }
+
+    @Test func aListThatCannotBeReadAtLaunchIsAnErrorNotAnEmptyList() {
+        let refusing = RefusingStore(rows: [StoredWorkout(id: UUID(), name: "One", content: .workout(simple("One")))])
+        refusing.allFails = true
+        let model = WorkoutListViewModel(store: refusing)
+        #expect(model.rows.isEmpty)
+        #expect(model.loadError == "Could not save: cannot read")
+
+        refusing.allFails = false
+        model.reload()
+        #expect(model.loadError == nil)
+        #expect(model.rows.map(\.name) == ["One"])
     }
 
     @Test func theWordsUnderARow() {
@@ -198,6 +215,11 @@ struct QuickGenerateViewModelTests {
         #expect(all[0].content == .workout(expected))
         #expect(model.errorMessage == nil)
         #expect(!model.showsIssues)
+
+        // A second press saves nothing more.
+        #expect(model.isSaved)
+        #expect(model.save() == nil)
+        #expect(try store.all().map(\.name) == ["Legs", "Old"])
     }
 
     @Test func theSummaryCountsOneRound() {
@@ -211,5 +233,46 @@ struct QuickGenerateViewModelTests {
         #expect(model.save() == nil)
         #expect(model.errorMessage == "Could not save: the disk is full")
         #expect(!model.showsIssues)
+        #expect(!model.isSaved)
+    }
+}
+
+@Suite(.serialized)
+@MainActor
+struct AppRootTests {
+    @Test func aStoreThatFailedToOpenIsTriedAgainOnRequest() {
+        var answers: [StoreOpening] = [
+            .failed(title: "Your workouts could not be opened", detail: "busy"),
+            .failed(title: "Your workouts could not be opened", detail: "still busy"),
+            StoreFactory.open(memoryLocation()),
+        ]
+        var opens = 0
+        let root = AppRoot(open: {
+            opens += 1
+            return answers.removeFirst()
+        })
+        guard case .failed(_, let first) = root.state else {
+            Issue.record("a failed open was shown as the list")
+            return
+        }
+        #expect(first == "busy")
+
+        root.retry()
+        guard case .failed(_, let second) = root.state else {
+            Issue.record("a second failed open was shown as the list")
+            return
+        }
+        #expect(second == "still busy")
+
+        root.retry()
+        guard case .ready(let list) = root.state else {
+            Issue.record("the store opened and the error screen stayed")
+            return
+        }
+        #expect(list.rows.count == 9)
+
+        // Once open, the store is not opened a second time.
+        root.retry()
+        #expect(opens == 3)
     }
 }

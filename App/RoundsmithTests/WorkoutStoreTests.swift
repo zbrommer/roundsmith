@@ -157,7 +157,7 @@ struct WorkoutStoreTests {
 
     @Test func moveIsSaved() throws {
         for name in ["D", "C", "B", "A"] {
-            try store.add(workout(name))
+            try store.add(simple(name))
         }
         try store.move(fromOffsets: IndexSet(integer: 0), toOffset: 3)
         #expect(try names() == ["B", "C", "A", "D"])

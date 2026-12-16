@@ -26,7 +26,7 @@ extension ValidationIssue {
 /// The quick generate form as the user typed it: text in, a workout and its problems out.
 ///
 /// Number fields hold text, because that is what a text field gives. `QuickForm.digits` keeps a field to
-/// digits; an empty field counts as 0. A time is a minutes field and a seconds field added together, so 90
+/// the digits 0 to 9 (digits of other scripts are rewritten as those); an empty field counts as 0. A time is a minutes field and a seconds field added together, so 90
 /// in the seconds field is a minute and a half, and 1 and 30 is the same.
 public struct QuickForm: Sendable, Hashable {
     /// The largest number a field counts as. Far above anything validation accepts, and small enough that
@@ -69,13 +69,16 @@ public struct QuickForm: Sendable, Hashable {
         self.coolDownMinutes = coolDownMinutes
     }
 
-    /// `text` with everything but the digits 0 to 9 removed.
+    /// The digits in `text`, written 0 to 9, with everything else removed. A decimal digit of any script
+    /// (a number pad can give Arabic-Indic or Devanagari digits) becomes its 0 to 9 form.
     public static func digits(_ text: String) -> String {
-        var kept = String.UnicodeScalarView()
-        for scalar in text.unicodeScalars where scalar.value >= 48 && scalar.value <= 57 {
-            kept.append(scalar)
+        var kept = ""
+        for scalar in text.unicodeScalars where scalar.properties.numericType == .decimal {
+            if let value = scalar.properties.numericValue, value >= 0, value <= 9 {
+                kept += String(Int(value))
+            }
         }
-        return String(kept)
+        return kept
     }
 
     /// The number a field stands for: its digits, 0 when there are none, at most `fieldLimit`.

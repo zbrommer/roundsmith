@@ -4,13 +4,16 @@ import WorkoutCore
 
 /// The list of saved workouts. It holds values read from the store and reads them again after every
 /// change, so what is on screen is what is saved. A change that fails leaves the list as it was and
-/// sets `errorMessage`.
+/// sets `errorMessage`; a list that cannot be read sets `loadError`.
 @MainActor
 @Observable
 final class WorkoutListViewModel {
     private(set) var rows: [StoredWorkout] = []
-    /// What went wrong with the last change or load. The view shows it and sets it back to nil.
+    /// What went wrong with the last change. The view shows it and sets it back to nil.
     var errorMessage: String?
+    /// Why the list could not be read, while that is so. The view then shows this with a way to try
+    /// again, never the "no workouts" screen: the workouts are still saved, only not readable right now.
+    private(set) var loadError: String?
 
     @ObservationIgnored private let store: any WorkoutStoring
 
@@ -22,8 +25,9 @@ final class WorkoutListViewModel {
     func reload() {
         do {
             rows = try store.all()
+            loadError = nil
         } catch {
-            errorMessage = Self.text(for: error)
+            loadError = Self.text(for: error)
         }
     }
 

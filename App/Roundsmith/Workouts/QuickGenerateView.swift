@@ -122,6 +122,7 @@ struct QuickGenerateView: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("quick.saveAndStart")
             }
+            .disabled(model.isSaved)
         }
         .padding()
         .background(.bar)
