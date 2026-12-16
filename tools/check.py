@@ -1030,6 +1030,8 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("fetch in an Info.plist", add("App/Roundsmith/Info.plist", info_plist("<array><string>fetch</string></array>"))),
         ("audio and location in an Info.plist", add("App/Roundsmith/Info.plist", info_plist(
             "<array><string>audio</string><string>location</string></array>"))),
+        ("fetch in a partial plist beside the app folder", lambda r: setting("INFOPLIST_FILE = Roundsmith-Info.plist;")(
+            r.put("App/Roundsmith-Info.plist", info_plist("<array><string>fetch</string></array>")))),
         ("a mode as a string in an Info.plist", add("App/Roundsmith/Info.plist", info_plist("<string>fetch</string>"))),
         ("a property list that cannot be read", add("App/Roundsmith/Info.plist", "UIBackgroundModes = fetch\n")),
         ("an Info.plist outside App/", setting('INFOPLIST_FILE = "$(SRCROOT)/../Config/Info.plist";')),
@@ -1065,6 +1067,8 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("audio as a quoted build setting for one SDK", setting('"INFOPLIST_KEY_UIBackgroundModes[sdk=iphoneos*]" = "audio";')),
         ("audio in an Info.plist the project names", lambda r: setting("INFOPLIST_FILE = Roundsmith/Info.plist;")(
             r.put("App/Roundsmith/Info.plist", info_plist("<array><string>audio</string></array>")))),
+        ("audio in a partial plist beside the app folder", lambda r: setting("INFOPLIST_FILE = \"Roundsmith-Info.plist\";")(
+            r.put("App/Roundsmith-Info.plist", info_plist("<array><string>audio</string></array>")))),
         ("an Info.plist without background modes", add(
             "App/Roundsmith/Info.plist", '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n')),
     ]),
