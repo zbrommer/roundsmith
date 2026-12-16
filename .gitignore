@@ -1,0 +1,30 @@
+# Private notes, the board's local copy and store text: never commit
+store/
+.claude/settings.local.json
+.claude/hookify.*.local.md
+# Agent git worktrees
+.claude/worktrees/
+
+# Swift / Xcode build output
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcresult
+*.xcarchive
+*.ipa
+# Signing material lives only in GitHub secrets
+*.p8
+*.p12
+*.mobileprovision
+
+# Python
+__pycache__/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IntelliJ IDEA
+.idea/
+*.iml
