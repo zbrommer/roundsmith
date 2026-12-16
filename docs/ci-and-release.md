@@ -14,7 +14,7 @@ The last line says what happened:
 
 | Last line | Meaning |
 |---|---|
-| `check.py: PASS: 16 repo rules passed, 59 mutants caught, 1 Swift tests passed` | a full run |
+| `check.py: PASS: 18 repo rules passed, 78 mutants caught, 1 Swift tests passed` | a full run |
 | `check.py: PARTIAL: … Swift tests NOT run` (after `NOT a full run: Swift tests skipped`) | no `swift` here (the owner's PC); rules only, exit 0 |
 | `check.py: FAILED: …` | exit 1; the `FAIL:` lines above say why |
 
@@ -25,21 +25,23 @@ The last line says what happened:
 | Rule | It fails on |
 |---|---|
 | both workflows exist | `pr-check.yml` or `ios.yml` missing |
-| actions pinned | a `uses:` that is not `owner/repo@<40-hex SHA> # vX.Y.Z` |
+| actions pinned | a `uses:` that is not `owner/repo@<40-hex SHA> # vX.Y.Z`, or is written in another shape (flow mapping, quoted key) |
 | top-level permissions | anything but `permissions:` / `contents: read` at the top of a workflow |
-| no `${{ }}` inside `run:` | an expression in a script, or on any line that is not a plain `key: value` |
+| no `${{ }}` inside `run:` | an expression in a script; outside scripts, an expression anywhere but an `if:` or a key directly under `env:`, `outputs:` or `concurrency:` |
 | timeouts | a job without `timeout-minutes: <number>` |
-| secrets | a secret outside `ios.yml`; in `ios.yml`, one that is not a signing secret or not the whole value of an `env:` variable; `pull_request_target` anywhere |
+| secrets | a secret outside `ios.yml`; in `ios.yml`, one that is not a signing secret, or is anywhere but the `env:` of a single `run:` step (not a job's `env:`, not a step that `uses:` an action); `pull_request_target` anywhere |
 | triggers | `pr-check.yml` not on exactly `pull_request` + `push`; `ios.yml` not on exactly `workflow_dispatch`; a `write` permission outside `ios.yml` |
 | concurrency | `ios.yml` not in group `ios-mac` with `cancel-in-progress: false`; another workflow naming `ios-mac`; `pr-check.yml` without a group |
 | Xcode pin | `XCODE` / `XCODE_BUILD` missing, or different between the two workflows; no `xcode-select` of the pin |
 | Core imports | a `Core/Sources` file importing anything but Foundation; a Core test importing more than Foundation, Testing, XCTest, WorkoutCore |
 | App imports | an `App/` Swift file importing a module that is not in `APP_IMPORTS` |
-| no networking API | `URLSession`, `URLRequest`, `NWConnection`, `WKWebView`, `AsyncImage` and the like in `App/` or `Core/` |
+| no networking API | `URLSession`, `URLRequest`, `NWConnection`, `WKWebView`, `AsyncImage`, `CFSocket…`, `CFStream…` and the like in `App/` or `Core/`, and any web address (`https://`, `http://`, `ws://`) outside a `//` comment, since `Data(contentsOf:)` fetches whatever URL it is given |
+| Swift only | a `.m`, `.mm`, `.c`, `.h` or similar file under `App/` or `Core/` (the Swift rules could not read it) |
+| readable | a file the rules read that is not UTF-8 text (a binary property list, for one) |
 | no remote package | a remote package in the Xcode project, a `.package(` in a `Package.swift`, a tracked `Package.resolved`, Podfile or Cartfile |
 | privacy manifest | `App/Roundsmith/PrivacyInfo.xcprivacy` missing or unreadable, tracking on, a tracking domain, a collected data type |
 | project identity | a device family other than iPhone, no target with bundle ID `com.roundsmith.app`, an iOS minimum other than 18.0, a Swift version other than 6.0, a background mode other than `audio` |
-| private files | anything under `store/` tracked, `store/` not in `.gitignore`, a tracked key or profile file |
+| private files | anything under `store/` tracked or about to be, `store/` not in `.gitignore`, a key or profile file |
 
 A new framework in the app means adding it to `APP_IMPORTS`. That edit is to `tools/check.py`, so it is a sensitive diff and the reviewer reads it. Networking, analytics and third-party modules never go on the list.
 
@@ -57,7 +59,7 @@ No secrets, read-only token, plain `pull_request`.
 
 The `app` job shows as skipped on a PR that does not touch those paths; that is a pass.
 
-Artifact `app-test-results`: `screenshots/` (PNG files the UI tests attached, with a `manifest.json` naming them), `Roundsmith.xcresult`, `summary.json`. Get it with `gh run download <run id> -n app-test-results -D <a folder under store/>`.
+Artifact `app-test-results`, uploaded after a failed test run too: `screenshots/` (PNG files the UI tests attached, with a `manifest.json` naming them), `Roundsmith.xcresult`, `summary.json` (counts and the failures, readable without a Mac). Get it with `gh run download <run id> -n app-test-results -D <a folder under store/>`.
 
 Simulator builds need no certificate: no team is set and Xcode gives them a local ad-hoc signature.
 
@@ -70,18 +72,21 @@ Concurrency: one group per PR, and a new push cancels that PR's older run. Runs 
    - **Select Xcode**: the image no longer has the pinned Xcode (see the pin below).
    - **Build for testing**: a compile or project error. Search the log for `error:`; the end of the log lists `The following build commands failed`. Fix every error in one push.
    - **Unit and UI tests**: a test failed. The log names it (`Test case … failed`, or `✘ Test …` for Swift Testing). Download the artifact for the result bundle; a UI failure has a screenshot in it.
-   - **Count tests and export screenshots**: the tests passed but fewer than two ran, or the UI test attached no screenshot.
+   - **Count tests and screenshots**: the tests passed but fewer than two ran, or the UI test attached no screenshot.
 
 ## `ios.yml`: sign and upload to TestFlight
 
 Manual only: `gh workflow run ios.yml -f version=1.0.0`. The `ios-release` skill has the full procedure. Steps:
 
-1. Select the pinned Xcode; fail if the iOS SDK is below 27.
-2. `python3 tools/check.py` on the commit being released.
-3. Archive unsigned (`CODE_SIGNING_ALLOWED=NO`) with the version and build number set on the command line.
-4. Export: Xcode signs with automatic signing and the App Store Connect API key (`-allowProvisioningUpdates`), creating the distribution certificate and profile itself, and uploads. This step has a 15 minute timeout, so a hung upload fails and can be re-run.
+1. Refuse any ref but `main`.
+2. Select the pinned Xcode; fail if the iOS SDK is below 27.
+3. `python3 tools/check.py` on the commit being released.
+4. Archive unsigned (`CODE_SIGNING_ALLOWED=NO`) with the version and build number set on the command line.
+5. Export: Xcode signs with automatic signing and the App Store Connect API key (`-allowProvisioningUpdates`), creating the distribution certificate and profile itself, and uploads. This step has a 15 minute timeout, so a hung upload fails and can be re-run.
 
 It is the only workflow that reads secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY`. Each reaches a script only through that step's `env:`. The version input is checked against `^[0-9]+(\.[0-9]+){1,2}$` before use.
+
+The first step refuses any ref but `main`, so a release is always built from reviewed code. That guard is in the file a branch could edit; the lock that cannot be edited away is a GitHub environment limited to `main` that holds the four secrets, which is a repository setting only the owner changes.
 
 It runs in the concurrency group `ios-mac` with `cancel-in-progress: false`. GitHub keeps one pending run per group, so start release builds one at a time: a third run started while one is building and one is waiting cancels the waiting one.
 
@@ -89,7 +94,7 @@ Before the first run the owner adds the four secrets and creates the app record 
 
 ### Build numbers
 
-Build number = `GITHUB_RUN_NUMBER × 10 + GITHUB_RUN_ATTEMPT`: run 7, first attempt, is build 71; "Re-run" of the same run is 72. App Store Connect rejects a repeated build number, and this never repeats one. The number and version are printed in the run summary. The `1` and `1.0` in the Xcode project are placeholders the workflow overrides.
+Build number = `GITHUB_RUN_NUMBER × 10 + GITHUB_RUN_ATTEMPT`: run 7, first attempt, is build 71; "Re-run" of the same run is 72. App Store Connect rejects a repeated build number. This repeats none as long as the workflow file keeps its name (GitHub restarts run numbers for a renamed or re-created workflow file; after that, raise the multiplier or add an offset so numbers stay above the last upload). A tenth attempt is refused, because it would take the next run's first number: start a new run instead. The number and version are printed in the run summary. The `1` and `1.0` in the Xcode project are placeholders the workflow overrides.
 
 ## The Xcode pin
 

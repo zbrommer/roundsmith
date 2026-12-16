@@ -52,6 +52,7 @@ jobs:
           persist-credentials: false
       # Pull request: HEAD is the merge commit, so its first parent is main's tip and the diff is the PR.
       # Push to main: everything the push added, from the commit main pointed at before.
+      # --no-renames lists both the old and the new path of a moved file, so moving a file out of App/ counts.
       # When the range cannot be read, the Mac job runs: the doubt never skips it.
       - name: Does the change touch the app?
         id: diff
@@ -61,7 +62,7 @@ jobs:
         run: |
           set -uo pipefail
           if [ "$EVENT" = pull_request ]; then BASE="HEAD^1"; else BASE="$BEFORE"; fi
-          if FILES=$(git diff --name-only "$BASE" HEAD --); then
+          if FILES=$(git diff --name-only --no-renames "$BASE" HEAD --); then
             echo "$FILES"
             if grep -qE '^(App/|Core/|\.github/workflows/)' <<<"$FILES"; then APP=true; else APP=false; fi
           else
@@ -130,14 +131,21 @@ jobs:
           xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
             -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
             -parallel-testing-enabled NO -resultBundlePath "$OUT/Roundsmith.xcresult"
-      # A pass is counted, not assumed: at least one unit test and one UI test passed, none failed, and the
-      # UI test's screenshot is in the artifact.
-      - name: Count tests and export screenshots
+      # Runs after failed tests too, so the artifact of a red run has the screenshots and the summary, which
+      # can be read without a Mac (the result bundle cannot).
+      - name: Export screenshots and summary
+        if: always()
         run: |
           set -euo pipefail
+          [ -d "$OUT/Roundsmith.xcresult" ] || { echo "no result bundle (the tests did not run); nothing to export"; exit 0; }
           xcrun xcresulttool get test-results summary --path "$OUT/Roundsmith.xcresult" > "$OUT/summary.json"
           mkdir -p "$OUT/screenshots"
           xcrun xcresulttool export attachments --path "$OUT/Roundsmith.xcresult" --output-path "$OUT/screenshots"
+      # A pass is counted, not assumed: at least one unit test and one UI test passed, none failed, and the
+      # UI test's screenshot is in the artifact.
+      - name: Count tests and screenshots
+        run: |
+          set -euo pipefail
           SHOTS=$(find "$OUT/screenshots" -type f -name '*.png' | wc -l | tr -d ' ')
           python3 - "$OUT/summary.json" "$SHOTS" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import json, sys

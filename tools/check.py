@@ -43,11 +43,18 @@ APP_IMPORTS = {
     "AVFoundation", "AVFAudio", "AudioToolbox", "CoreHaptics", "OSLog", "os",
     "WorkoutCore", "Roundsmith", "Testing", "XCTest",
 }
-# Networking APIs that need no import of their own (Foundation and SwiftUI carry them).
+# Networking APIs that need no import of their own (Foundation and SwiftUI carry them), as regular
+# expressions, and URL schemes: a call like `Data(contentsOf:)` fetches whatever URL it is given, so no web
+# address may appear in the Swift sources at all.
 NETWORK_SYMBOLS = (
-    "URLSession", "URLRequest", "NSURLConnection", "NWConnection", "NWListener", "NWPathMonitor",
-    "WKWebView", "SFSafariViewController", "AsyncImage", "CFSocket", "CFStream",
+    r"\bNS(?:Mutable)?URL(?:Session|Request|Connection)\w*", r"\bURL(?:Session|Request)\w*",
+    r"\bNW(?:Connection|Listener|PathMonitor|Browser|Endpoint)\w*",
+    r"\bWKWebView\w*", r"\bSFSafariViewController\b", r"\bAsyncImage\b",
+    r"\bCFSocket\w*", r"\bCF(?:Read|Write|HTTP)?Stream\w*", r"\bCFNetwork\w*", r"\bgetStreamsToHost\b",
+    r"\b(?:https?|wss?|ftp)://",
 )
+# The project is Swift only; a file of another language would be compiled unseen by the Swift rules.
+OTHER_SOURCE_SUFFIXES = (".m", ".mm", ".c", ".cc", ".cpp", ".h", ".hpp", ".s", ".metal")
 BACKGROUND_MODES = {"audio"}
 
 TEXT_SUFFIXES = (".yml", ".yaml", ".swift", ".pbxproj", ".xcprivacy", ".plist", ".resolved", ".entitlements")
@@ -55,9 +62,16 @@ TEXT_NAMES = (".gitignore",)
 
 
 class Repo(NamedTuple):
-    """What the rules read: the text of the files they care about, and which paths git tracks."""
+    """What the rules read.
+
+    files:      path -> text, for the kinds of file the rules read (TEXT_SUFFIXES, TEXT_NAMES)
+    paths:      every path git tracks or would add (untracked and not ignored), so a local run sees what
+                is about to be committed
+    unreadable: paths of those kinds that could not be read as UTF-8 text
+    """
     files: dict[str, str]
-    tracked: frozenset[str]
+    paths: frozenset[str]
+    unreadable: tuple[str, ...] = ()
 
     def edit(self, path: str, change: Callable[[str], str]) -> "Repo":
         if path not in self.files:
@@ -68,15 +82,16 @@ class Repo(NamedTuple):
         return self.put(path, new)
 
     def put(self, path: str, text: str) -> "Repo":
-        return Repo({**self.files, path: text}, self.tracked | {path})
+        return self._replace(files={**self.files, path: text}, paths=self.paths | {path})
 
     def drop(self, path: str) -> "Repo":
         if path not in self.files:
             raise MutantError(f"{path} is not in the repo")
-        return Repo({p: t for p, t in self.files.items() if p != path}, self.tracked - {path})
+        return self._replace(files={p: t for p, t in self.files.items() if p != path}, paths=self.paths - {path})
 
     def track(self, path: str) -> "Repo":
-        return Repo(self.files, self.tracked | {path})
+        """The same repo with one more path (its content is not read by any rule)."""
+        return self._replace(paths=self.paths | {path})
 
     def under(self, prefix: str, suffix: str = "") -> list[str]:
         return sorted(p for p in self.files if p.startswith(prefix) and p.endswith(suffix))
@@ -96,18 +111,18 @@ def git_lines(*args: str) -> list[str]:
 
 
 def load_repo() -> Repo:
-    tracked = git_lines("ls-files", "-z")
-    # New files that are not staged yet are read too, so a local run checks what is about to be committed.
-    present = set(tracked) | set(git_lines("ls-files", "-z", "--others", "--exclude-standard"))
-    files = {}
-    for path in sorted(present):
+    paths = set(git_lines("ls-files", "-z")) | set(git_lines("ls-files", "-z", "--others", "--exclude-standard"))
+    paths = {path for path in paths if (ROOT / path).is_file()}
+    files, unreadable = {}, []
+    for path in sorted(paths):
         name = path.rsplit("/", 1)[-1]
         if not (name.endswith(TEXT_SUFFIXES) or name in TEXT_NAMES):
             continue
-        full = ROOT / path
-        if full.is_file():
-            files[path] = full.read_text(encoding="utf-8")
-    return Repo(files, frozenset(tracked))
+        try:
+            files[path] = (ROOT / path).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            unreadable.append(path)
+    return Repo(files, frozenset(paths), tuple(unreadable))
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -176,6 +191,40 @@ def jobs_of(text: str) -> dict[str, list[str]]:
     return jobs
 
 
+def parent_key(lines: list[str], index: int) -> str | None:
+    """The key of the nearest line above `lines[index]` that is indented less (its YAML parent)."""
+    depth = indent_of(lines[index])
+    for line in reversed(lines[:index]):
+        if line.strip() and not line.lstrip().startswith("#") and indent_of(line) < depth:
+            return line.strip().lstrip("- ").split(":", 1)[0].strip()
+    return None
+
+
+def step_of(lines: list[str], index: int) -> list[str] | None:
+    """The lines of the workflow step that contains `lines[index]`, or None when it is not inside a step."""
+    start = None
+    for i in range(index, -1, -1):
+        if re.match(r"^\s*-\s", lines[i]) and indent_of(lines[i]) < indent_of(lines[index]):
+            if parent_key(lines, i) == "steps":
+                start = i
+            break
+    if start is None:
+        return None
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or indent_of(lines[end]) > indent_of(lines[start])):
+        end += 1
+    return lines[start:end]
+
+
+def step_keys(step: list[str]) -> set[str]:
+    """The keys of a step (`name`, `env`, `run`, `uses`, ...), from the lines step_of returned."""
+    first = re.sub(r"^-\s+", lambda m: " " * len(m.group(0)), step[0].lstrip())
+    depth = indent_of(step[0]) + indent_of(first)
+    lines = [" " * indent_of(step[0]) + first] + step[1:]
+    return {line.strip().split(":", 1)[0] for line in lines
+            if line.strip() and not line.lstrip().startswith("#") and indent_of(line) == depth}
+
+
 def run_blocks(text: str) -> list[tuple[int, str]]:
     """(line number of the `run:` key, the script) for every `run:` in a workflow."""
     lines = text.splitlines()
@@ -215,8 +264,12 @@ def rule_actions_pinned(repo: Repo) -> list[str]:
     fails = []
     for path in repo.workflows():
         for number, line in enumerate(repo.files[path].splitlines(), 1):
-            m = re.match(r"^\s*(?:-\s+)?['\"]?uses['\"]?:\s*(\S+)\s*(.*)$", line)
+            m = re.match(r"^\s*(?:-\s+)?uses:\s+(\S+)\s*(.*)$", line)
             if not m:
+                # `uses` as a key in any other shape (a flow mapping, a quoted key, `uses :`) is refused,
+                # because this rule would not read its value.
+                if re.search(r"\buses['\"]?\s*:", line) and not line.lstrip().startswith("#"):
+                    fails.append(f"{path}:{number}: write `uses:` as a plain `uses: owner/repo@<sha> # vX.Y.Z` line")
                 continue
             ref, rest = m.group(1).strip("'\""), m.group(2)
             if ref.startswith("./"):
@@ -240,6 +293,9 @@ def rule_top_permissions(repo: Repo) -> list[str]:
     return fails
 
 
+EXPRESSION_PARENTS = {"env", "outputs", "concurrency"}
+
+
 def rule_no_expression_in_run(repo: Repo) -> list[str]:
     fails = []
     for path in repo.workflows():
@@ -251,12 +307,18 @@ def rule_no_expression_in_run(repo: Repo) -> list[str]:
                 if "${{" in line:
                     fails.append(f"{path}:{number + offset}: `${{{{ }}}}` inside a `run:` script; "
                                  "pass the value through the step's `env:`")
-        # Outside `run:`, an expression may only be the value of a plain `key: value` line. That catches a
-        # script hidden in a shape run_blocks does not read.
-        for number, line in enumerate(text.splitlines(), 1):
-            if "${{" in line and number not in in_run and not line.lstrip().startswith("#"):
-                if not re.match(r"^\s*(?:-\s+)?[\w-]+:\s+\S", line):
-                    fails.append(f"{path}:{number}: `${{{{ }}}}` on a line that is not a plain `key: value`")
+        # Outside `run:`, an expression may only be the value of an `if:`, or of a key directly under
+        # `env:`, `outputs:` or `concurrency:`. Anything else (`shell:`, an action input, a continuation
+        # line) could carry a script this rule does not read.
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            number = index + 1
+            if "${{" not in line or number in in_run or line.lstrip().startswith("#"):
+                continue
+            m = re.match(r"^\s*(?:-\s+)?([\w-]+):\s+\S", line)
+            if not m or not (m.group(1) == "if" or parent_key(lines, index) in EXPRESSION_PARENTS):
+                fails.append(f"{path}:{number}: `${{{{ }}}}` is allowed only in `if:` and directly under "
+                             "`env:`, `outputs:` or `concurrency:`")
     return fails
 
 
@@ -276,6 +338,7 @@ def rule_secrets(repo: Repo) -> list[str]:
     """Only ios.yml reads secrets: the four signing ones, each as the whole value of an env variable."""
     fails = []
     for path in repo.workflows():
+        lines = repo.files[path].splitlines()
         for number, line in code_lines(repo.files[path]):
             if "pull_request_target" in line:
                 fails.append(f"{path}:{number}: `pull_request_target` runs PR code with secrets; "
@@ -292,6 +355,13 @@ def rule_secrets(repo: Repo) -> list[str]:
             elif m.group(1) not in SIGNING_SECRETS:
                 fails.append(f"{path}:{number}: `secrets.{m.group(1)}` is not one of the signing secrets "
                              f"({', '.join(sorted(SIGNING_SECRETS))})")
+            else:
+                # Only the script of one step may see it: not a whole job, and not an action.
+                step = step_of(lines, number - 1)
+                keys = step_keys(step) if step else set()
+                if parent_key(lines, number - 1) != "env" or "run" not in keys or "uses" in keys:
+                    fails.append(f"{path}:{number}: a secret belongs in the `env:` of one `run:` step, not in a "
+                                 "job's or workflow's `env:` and not in a step that `uses:` an action")
     return fails
 
 
@@ -363,7 +433,8 @@ IMPORT = re.compile(
 
 
 def imports_of(text: str) -> list[str]:
-    return IMPORT.findall(text)
+    # One statement at a time, so `import A; import B` yields both.
+    return [module for statement in re.split(r"[;\n]", text) for module in IMPORT.findall(statement)]
 
 
 def check_imports(repo: Repo, paths: list[str], allowed: set[str], why: str) -> list[str]:
@@ -393,16 +464,44 @@ def rule_app_imports(repo: Repo) -> list[str]:
                                  "analytics or third-party module never goes on it")
 
 
+def swift_code(line: str) -> str:
+    """A Swift line without its `//` comment. A `//` inside a string literal is kept (it is not a comment)."""
+    in_string = False
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if in_string and ch == "\\":
+            i += 2
+            continue
+        if ch == '"':
+            in_string = not in_string
+        elif not in_string and line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
+
+
 def rule_no_networking(repo: Repo) -> list[str]:
     fails = []
-    symbols = re.compile(r"\b(" + "|".join(NETWORK_SYMBOLS) + r")\b")
+    symbols = re.compile("|".join(NETWORK_SYMBOLS))
     for path in repo.under("App/", ".swift") + repo.under("Core/", ".swift"):
         for number, line in enumerate(repo.files[path].splitlines(), 1):
-            m = symbols.search(line.split("//", 1)[0])
+            m = symbols.search(swift_code(line))
             if m:
-                fails.append(f"{path}:{number}: `{m.group(1)}` is a networking API; the app makes no "
-                             "network request")
+                fails.append(f"{path}:{number}: `{m.group(0)}` is a networking API or a web address; the app "
+                             "makes no network request")
     return fails
+
+
+def rule_swift_only(repo: Repo) -> list[str]:
+    return [f"{path}: not a Swift file; the Swift rules cannot read it, and the project is Swift only"
+            for path in sorted(repo.paths)
+            if path.startswith(("App/", "Core/")) and path.lower().endswith(OTHER_SOURCE_SUFFIXES)]
+
+
+def rule_readable(repo: Repo) -> list[str]:
+    return [f"{path}: not UTF-8 text, so no rule could read it (a property list must be in XML form)"
+            for path in repo.unreadable]
 
 
 def rule_no_remote_packages(repo: Repo) -> list[str]:
@@ -413,10 +512,10 @@ def rule_no_remote_packages(repo: Repo) -> list[str]:
                 fails.append(f"{path}:{number}: a remote Swift package; the app has no third-party packages")
     for path in repo.under("App/", "Package.swift") + repo.under("Core/", "Package.swift"):
         for number, line in enumerate(repo.files[path].splitlines(), 1):
-            if re.search(r"\.package\s*\(", line.split("//", 1)[0]):
+            if re.search(r"\.package\s*\(", swift_code(line)):
                 fails.append(f"{path}:{number}: a package dependency; `Core/` and `App/` depend on no package "
                              "but each other")
-    for path in sorted(repo.tracked):
+    for path in sorted(repo.paths):
         name = path.rsplit("/", 1)[-1]
         if name in ("Package.resolved", "Podfile", "Podfile.lock", "Cartfile", "Cartfile.resolved"):
             fails.append(f"{path}: a dependency manager file; the app has no third-party packages")
@@ -448,7 +547,9 @@ def rule_privacy_manifest(repo: Repo) -> list[str]:
 
 
 def pbx_settings(text: str, key: str) -> list[str]:
-    return [value.strip().strip('"') for value in re.findall(rf"^\s*{re.escape(key)} = ([^;]*);", text, re.M)]
+    """Every value the project gives a build setting, conditional forms (`"KEY[sdk=...]"`) included."""
+    pattern = rf'^\s*"?{re.escape(key)}(?:\[[^\]]*\])*"? = ([^;]*);'
+    return [value.strip().strip('"') for value in re.findall(pattern, text, re.M)]
 
 
 def rule_project_identity(repo: Repo) -> list[str]:
@@ -488,11 +589,11 @@ def rule_project_identity(repo: Repo) -> list[str]:
 
 def rule_store_private(repo: Repo) -> list[str]:
     fails = [f"{path}: tracked; `store/` holds private notes and is never committed"
-             for path in sorted(repo.tracked) if path.startswith("store/")]
+             for path in sorted(repo.paths) if path.startswith("store/")]
     ignore = repo.files.get(".gitignore", "")
     if not re.search(r"^/?store/\s*$", ignore, re.M):
         fails.append(".gitignore: no `store/` line")
-    for path in sorted(repo.tracked):
+    for path in sorted(repo.paths):
         if path.endswith((".p8", ".p12", ".mobileprovision", ".cer")):
             fails.append(f"{path}: signing material is tracked; it lives only in GitHub secrets")
     return fails
@@ -533,6 +634,8 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a short SHA", sub(IOS, r"@([0-9a-f]{7})[0-9a-f]{33}", r"@\1")),
         ("no version comment", sub(PR_CHECK, r"(@[0-9a-f]{40}) # v[\d.]+", r"\1")),
         ("a branch in a new workflow", add(WORKFLOW_DIR + "mutant.yml", "steps:\n  - uses: actions/checkout@main\n")),
+        ("a flow-style step", append(IOS, "      - {uses: actions/checkout@main}\n")),
+        ("a space before the colon", append(PR_CHECK, "      - name: x\n        uses : actions/checkout@main\n")),
     ]),
     ("top-level permissions are contents: read", rule_top_permissions, [
         ("contents: write", sub(PR_CHECK, r"^permissions:\n  contents: read", "permissions:\n  contents: write")),
@@ -546,6 +649,10 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("an expression in a one-line script", append(IOS, "      - run: echo ${{ inputs.version }}\n")),
         ("an expression on a continuation line", append(IOS, "      - name: x\n        shell: bash\n        "
                                                          "script: >\n          echo ${{ inputs.version }}\n")),
+        ("an expression in a one-line shell:", append(
+            PR_CHECK, '      - name: x\n        shell: bash -c "echo ${{ github.head_ref }}; bash {0}"\n        run: true\n')),
+        ("an expression in an action input", append(
+            IOS, "      - uses: ./local-action\n        with:\n          script: echo ${{ inputs.version }}\n")),
     ]),
     ("timeout-minutes on every job", rule_job_timeouts, [
         ("a job without a timeout", sub(PR_CHECK, r"^    timeout-minutes: \d+\n", "")),
@@ -560,6 +667,11 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("pull_request_target", sub(PR_CHECK, r"^  pull_request:", "  pull_request_target:")),
         ("another secret in ios.yml", sub(IOS, r"secrets\.ASC_KEY_ID", "secrets.OTHER_TOKEN")),
         ("a secret passed to an action", append(IOS, "        with:\n          key: prefix-${{ secrets.ASC_KEY }}\n")),
+        ("a secret in a job-level env", sub(IOS, r"^(      XCODE_BUILD: .*)$", r"\1\n      ASC_KEY: ${{ secrets.ASC_KEY }}")),
+        ("a secret in the env of an action step", append(
+            IOS, "      - uses: ./local-action\n        env:\n          ASC_KEY: ${{ secrets.ASC_KEY }}\n")),
+        ("a secret in an action's upper-case input", append(
+            IOS, "      - uses: ./local-action\n        with:\n          TOKEN: ${{ secrets.ASC_KEY }}\n")),
     ]),
     ("triggers: pr-check on pull_request and push, ios.yml by hand", rule_triggers, [
         ("ios.yml also on push", sub(IOS, r"^on:\n", "on:\n  push:\n")),
@@ -584,11 +696,13 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
                                                "@preconcurrency import AVFoundation\n")),
         ("one type from SwiftData", add("Core/Sources/WorkoutCore/Mutant.swift", "import class SwiftData.ModelContext\n")),
         ("UIKit in a Core test", add("Core/Tests/WorkoutCoreTests/Mutant.swift", "import Testing\nimport UIKit\n")),
+        ("a second import on one line", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation; import Network\n")),
     ]),
     ("App/ imports only listed modules", rule_app_imports, [
         ("the Network framework", add("App/Roundsmith/Mutant.swift", "import Network\n")),
         ("WebKit", add("App/Roundsmith/Mutant.swift", "import SwiftUI\n@preconcurrency import WebKit\n")),
         ("a third-party module", add("App/Roundsmith/Mutant.swift", "import FirebaseAnalytics\n")),
+        ("a second import on one line", add("App/Roundsmith/Mutant.swift", "import SwiftUI; import FirebaseAnalytics\n")),
     ]),
     ("no networking API in App/ or Core/", rule_no_networking, [
         ("URLSession in the app", add("App/Roundsmith/Mutant.swift",
@@ -596,6 +710,21 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("URLRequest in Core", add("Core/Sources/WorkoutCore/Mutant.swift",
                                    "import Foundation\nvar request = URLRequest(url: url)\n")),
         ("AsyncImage in a view", add("App/Roundsmith/Mutant.swift", "import SwiftUI\nlet image = AsyncImage(url: url)\n")),
+        ("a CFStream socket pair", add("App/Roundsmith/Mutant.swift",
+                                       "import Foundation\nCFStreamCreatePairWithSocketToHost(nil, host, 443, &r, &w)\n")),
+        ("a CFSocket", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation\nlet s = CFSocketCreate(nil, 0, 0, 0, 0, nil, nil)\n")),
+        ("NSURLSession by its Objective-C name", add("App/Roundsmith/Mutant.swift", "import Foundation\nlet s = NSURLSession.shared\n")),
+        ("a fetch through Data(contentsOf:)", add(
+            "App/Roundsmith/Mutant.swift", 'import Foundation\nlet d = try Data(contentsOf: URL(string: "https://example.com/ping")!)\n')),
+        ("a symbol after a string with // in it", add(
+            "App/Roundsmith/Mutant.swift", 'import Foundation\nlet a = "a//b"; let s = URLSession.shared\n')),
+    ]),
+    ("App/ and Core/ hold Swift sources only", rule_swift_only, [
+        ("an Objective-C file in the app folder", lambda r: r.track("App/Roundsmith/Ping.m")),
+        ("a C header in Core", lambda r: r.track("Core/Sources/WorkoutCore/include/ping.h")),
+    ]),
+    ("every file the rules read is UTF-8 text", rule_readable, [
+        ("a binary property list", lambda r: r._replace(unreadable=("App/Roundsmith/Info.plist",))),
     ]),
     ("no remote or third-party package", rule_no_remote_packages, [
         ("a remote package in the project", sub(PBXPROJ, r"isa = XCLocalSwiftPackageReference;\n\s*relativePath = [^;]*;",
@@ -624,6 +753,11 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a lower iOS minimum", sub(PBXPROJ, r"IPHONEOS_DEPLOYMENT_TARGET = 18\.0;", "IPHONEOS_DEPLOYMENT_TARGET = 17.0;")),
         ("a location background mode", sub(PBXPROJ, r"(GENERATE_INFOPLIST_FILE = YES;)",
                                            r'\1\n\t\t\t\tINFOPLIST_KEY_UIBackgroundModes = "audio location";')),
+        ("a conditional background mode", sub(
+            PBXPROJ, r"(GENERATE_INFOPLIST_FILE = YES;)",
+            r'\1\n\t\t\t\t"INFOPLIST_KEY_UIBackgroundModes[sdk=iphoneos*]" = "audio fetch";')),
+        ("iPad added for one SDK", sub(PBXPROJ, r"(TARGETED_DEVICE_FAMILY = 1;)",
+                                       r'\1\n\t\t\t\t"TARGETED_DEVICE_FAMILY[sdk=iphoneos*]" = "1,2";')),
         ("a fetch background mode in an Info.plist", add(
             "App/Roundsmith/Info.plist",
             '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>UIBackgroundModes</key>'
