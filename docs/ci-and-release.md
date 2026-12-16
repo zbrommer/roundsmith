@@ -119,7 +119,7 @@ Hand-written and committed; no generator. Three targets: `Roundsmith` (the app),
 - There is no `Info.plist` file. Its keys are `INFOPLIST_KEY_…` build settings in the project (display name, launch screen, orientations, `ITSAppUsesNonExemptEncryption = NO`). A key with no such setting (a background mode array, for one) needs an `Info.plist` file added to the app target's settings.
 - Swift 6 language mode everywhere. The app target also sets `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and `SWIFT_APPROACHABLE_CONCURRENCY = YES` (what Xcode sets for a new app): app code is main-actor isolated unless it says otherwise. The test targets do not set them, so a unit test of app code is marked `@MainActor`.
 - UI tests are XCTest classes with `@MainActor` test methods; Swift Testing cannot drive UI tests on the pinned Xcode. A UI test attaches screenshots with `XCTAttachment(screenshot:)` and `lifetime = .keepAlways`; those are what the artifact carries.
-- The app icon (`Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`) is a neutral placeholder so an upload is accepted. The real icon is the owner's brand decision.
+- The app icon (`Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`) is the owner-approved "hammer hand": a blacksmith hammer as the hand of a timer ring, ember on cream. `python tools/make_icon.py <out.png>` redraws it (needs Pillow; run by hand, not in CI). A change to it is the owner's brand decision.
 - Object ids in `project.pbxproj` are 24 hex characters and only need to be unique in the file.
 
 ## Pinned actions
