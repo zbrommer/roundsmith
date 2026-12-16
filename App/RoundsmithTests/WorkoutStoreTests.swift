@@ -95,7 +95,8 @@ struct WorkoutStoreTests {
 
         let all = try store.all()
         #expect(all.map(\.id) == [second, first])
-        #expect(all.map(\.content) == [.workout(simple("B", seconds: 45)), .workout(simple("A"))])
+        let contents: [StoredWorkout.Content] = [.workout(simple("B", seconds: 45)), .workout(simple("A"))]
+        #expect(all.map(\.content) == contents)
         let rows = try rawRows(context)
         #expect(rows.map(\.sortOrder) == [0, 1])
         #expect(rows.map(\.name) == ["B", "A"])
@@ -193,7 +194,8 @@ struct WorkoutStoreTests {
     @Test func aNewStoreGetsTheStartersAndTheMarkerOnce() throws {
         try store.seedIfNeeded()
         #expect(try names() == ["Week 1", "Week 2", "Week 3", "Week 4", "Week 5", "Week 6", "Week 7", "Week 8", "Easy day"])
-        #expect(try store.all().map(\.content) == StarterTemplates.all.map { .workout($0) })
+        let starters: [StoredWorkout.Content] = StarterTemplates.all.map { StoredWorkout.Content.workout($0) }
+        #expect(try store.all().map(\.content) == starters)
         #expect(Set(try store.all().map(\.id)).count == 9)
         #expect(try markers(context).map(\.seedVersion) == [1])
 
@@ -279,7 +281,8 @@ struct WorkoutStoreTests {
 
         var all = try store.all()
         #expect(all.map(\.name) == ["Broken", "Column", "Inside"])
-        #expect(all.map(\.content) == [.unreadable(.damaged), .unreadable(.newerVersion(2)), .unreadable(.newerVersion(3))])
+        let contents: [StoredWorkout.Content] = [.unreadable(.damaged), .unreadable(.newerVersion(2)), .unreadable(.newerVersion(3))]
+        #expect(all.map(\.content) == contents)
         #expect(all.allSatisfy { $0.workout == nil })
 
         // Other rows come, move and go around them.
@@ -313,7 +316,8 @@ struct WorkoutStoreTests {
 
     @Test func theFrozenVersion1BytesAreReadFromARow() throws {
         try insertRaw(context, name: "Frozen", sortOrder: 0, payload: frozenPayload)
-        #expect(try store.all().map(\.content) == [.workout(frozenWorkout)])
+        let contents: [StoredWorkout.Content] = [.workout(frozenWorkout)]
+        #expect(try store.all().map(\.content) == contents)
     }
 
     @Test func readTellsNewerFromDamaged() throws {
