@@ -157,6 +157,9 @@ jobs:
             mv "$OUT/Roundsmith.xcresult" "$OUT/first-attempt.xcresult"
             xcrun xcresulttool get test-results summary --path "$OUT/first-attempt.xcresult" > "$OUT/first-attempt-summary.json" \
               || echo "::warning::could not write the first attempt's summary; its result bundle is still in the artifact"
+            mkdir -p "$OUT/first-attempt-screenshots"
+            xcrun xcresulttool export attachments --path "$OUT/first-attempt.xcresult" --output-path "$OUT/first-attempt-screenshots" \
+              || echo "::warning::could not export the first attempt's screenshots; its result bundle is still in the artifact"
           fi
           xcrun simctl shutdown "$DEV" || echo "the Simulator was not running"
           xcrun simctl bootstatus "$DEV" -b

@@ -21,7 +21,7 @@ This file is the index: the rules every change keeps, how work is verified, and 
 | `docs/architecture.md` | change the workout model, the timer engine, the audio layer, SwiftData storage, or add a screen |
 | `docs/ci-and-release.md` | touch `.github/workflows/`, `tools/check.py`, the Xcode project, signing, or build a TestFlight upload |
 
-Both are written by the first build card (S0/S1). Until a doc exists, the card's brief carries its content.
+Both exist; keep them true in the branch that changes what they describe.
 
 ## Repo map
 - `Core/`: Swift package `WorkoutCore`. The workout model (value types), step expansion and the timer engine. Imports Foundation only, so its tests run in seconds on a Linux runner.
@@ -45,6 +45,7 @@ Both are written by the first build card (S0/S1). Until a doc exists, the card's
 
 ### Audio
 - The `audio` background mode is declared only because spoken cues must play with the screen locked. Nothing else may rely on it, and the App Review note explains it (`ios-release` skill).
+- The audio session, the engine and the speech synthesizer are named only in `App/Roundsmith/Audio/`. The session is active, and the engine runs, only while a workout is running; `tools/check.py` fails on any other background mode or keep-alive API.
 - Cues duck other audio and never stop it. A change to the audio session, the background mode or cue scheduling is checked on a real phone before it ships.
 
 ### Display
