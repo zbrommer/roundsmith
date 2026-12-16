@@ -1,0 +1,215 @@
+import Foundation
+import Testing
+import WorkoutCore
+@testable import Roundsmith
+
+/// A store that reads fine and refuses every change.
+@MainActor
+final class RefusingStore: WorkoutStoring {
+    let rows: [StoredWorkout]
+    var allFails = false
+
+    init(rows: [StoredWorkout]) {
+        self.rows = rows
+    }
+
+    func all() throws -> [StoredWorkout] {
+        if allFails {
+            throw WorkoutStoreError.saveFailed("cannot read")
+        }
+        return rows
+    }
+
+    func add(_ workout: Workout) throws -> UUID { throw WorkoutStoreError.saveFailed("the disk is full") }
+    func update(_ id: UUID, to workout: Workout) throws { throw WorkoutStoreError.saveFailed("the disk is full") }
+    func duplicate(_ id: UUID) throws -> UUID { throw WorkoutStoreError.unreadable }
+    func delete(_ id: UUID) throws { throw WorkoutStoreError.missing }
+    func move(fromOffsets offsets: IndexSet, toOffset: Int) throws { throw WorkoutStoreError.saveFailed("the disk is full") }
+    func addStarters() throws { throw WorkoutStoreError.saveFailed("the disk is full") }
+}
+
+@Suite(.serialized)
+@MainActor
+struct WorkoutListViewModelTests {
+    let store: SwiftDataWorkoutStore
+    let model: WorkoutListViewModel
+
+    init() throws {
+        store = SwiftDataWorkoutStore(container: try StoreFactory.container(at: memoryLocation()))
+        for name in ["C", "B", "A"] {
+            try store.add(simple(name))
+        }
+        model = WorkoutListViewModel(store: store)
+    }
+
+    private var names: [String] {
+        model.rows.map(\.name)
+    }
+
+    private func id(_ name: String) throws -> UUID {
+        try #require(model.rows.first(where: { $0.name == name })).id
+    }
+
+    @Test func loadsTheRowsInOrder() {
+        #expect(names == ["A", "B", "C"])
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func duplicateAndDeleteShowAtOnceAndAreSaved() throws {
+        model.duplicate(try id("A"))
+        #expect(names == ["A", "A copy", "B", "C"])
+        model.delete(try id("B"))
+        #expect(names == ["A", "A copy", "C"])
+        #expect(try store.all() == model.rows)
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func moveUpAndDownMoveOnePlace() throws {
+        model.moveDown(try id("A"))
+        #expect(names == ["B", "A", "C"])
+        model.moveUp(try id("C"))
+        #expect(names == ["B", "C", "A"])
+        // The ends stay where they are.
+        model.moveUp(try id("B"))
+        model.moveDown(try id("A"))
+        #expect(names == ["B", "C", "A"])
+        #expect(try store.all().map(\.name) == ["B", "C", "A"])
+        #expect(model.errorMessage == nil)
+    }
+
+    @Test func theEndsCannotMoveFurther() throws {
+        #expect(!model.canMoveUp(try id("A")))
+        #expect(model.canMoveDown(try id("A")))
+        #expect(model.canMoveUp(try id("B")))
+        #expect(model.canMoveDown(try id("B")))
+        #expect(model.canMoveUp(try id("C")))
+        #expect(!model.canMoveDown(try id("C")))
+        #expect(!model.canMoveUp(UUID()))
+        #expect(!model.canMoveDown(UUID()))
+    }
+
+    @Test func aDragMovesTheRow() {
+        model.move(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        #expect(names == ["C", "A", "B"])
+    }
+
+    @Test func deletingEverythingLeavesAnEmptyListAndStartersComeBackOnRequest() throws {
+        for row in model.rows {
+            model.delete(row.id)
+        }
+        #expect(model.rows.isEmpty)
+        model.addStarters()
+        #expect(names.count == 9)
+        #expect(names.first == "Week 1")
+    }
+
+    @Test func aRefusedChangeSaysWhyAndLeavesTheList() {
+        let rows = [
+            StoredWorkout(id: UUID(), name: "One", content: .workout(simple("One"))),
+            StoredWorkout(id: UUID(), name: "Two", content: .unreadable(.damaged)),
+        ]
+        let refusing = RefusingStore(rows: rows)
+        let model = WorkoutListViewModel(store: refusing)
+        #expect(model.rows == rows)
+
+        model.delete(rows[0].id)
+        #expect(model.errorMessage == "That workout is no longer in the list.")
+        #expect(model.rows == rows)
+
+        model.errorMessage = nil
+        model.duplicate(rows[1].id)
+        #expect(model.errorMessage == "That workout cannot be read, so it cannot be changed or copied.")
+
+        model.errorMessage = nil
+        model.moveDown(rows[0].id)
+        #expect(model.errorMessage == "Could not save: the disk is full")
+        #expect(model.rows == rows)
+
+        model.errorMessage = nil
+        model.addStarters()
+        #expect(model.errorMessage == "Could not save: the disk is full")
+
+        // A list that cannot be read keeps what it showed and says so.
+        model.errorMessage = nil
+        refusing.allFails = true
+        model.reload()
+        #expect(model.errorMessage == "Could not save: cannot read")
+        #expect(model.rows == rows)
+    }
+
+    @Test func theWordsUnderARow() {
+        #expect(WorkoutListViewModel.summary(of: StarterTemplates.all[0]) == "21:30 · 21 steps")
+        #expect(WorkoutListViewModel.summary(of: simple("One", seconds: 5)) == "0:05 · 1 step")
+        #expect(WorkoutListViewModel.explanation(of: .newerVersion(2)) == "Made by a newer version of Roundsmith. Update the app to open it.")
+        #expect(WorkoutListViewModel.explanation(of: .damaged) == "This workout's data cannot be read.")
+    }
+
+    @Test func theDeleteConfirmationSaysWhatUpdatingWouldDo() {
+        let plain = StoredWorkout(id: UUID(), name: "Week 1", content: .workout(simple("Week 1")))
+        let newer = StoredWorkout(id: UUID(), name: "Future", content: .unreadable(.newerVersion(2)))
+        let damaged = StoredWorkout(id: UUID(), name: "Broken", content: .unreadable(.damaged))
+        #expect(WorkoutListViewModel.deleteTitle(for: plain) == "Delete \u{201C}Week 1\u{201D}?")
+        #expect(WorkoutListViewModel.deleteMessage(for: plain) == "This cannot be undone.")
+        #expect(WorkoutListViewModel.deleteMessage(for: damaged) == "This cannot be undone.")
+        #expect(WorkoutListViewModel.deleteMessage(for: newer).contains("Updating the app would open it"))
+    }
+}
+
+@Suite(.serialized)
+@MainActor
+struct QuickGenerateViewModelTests {
+    let store: SwiftDataWorkoutStore
+    let model: QuickGenerateViewModel
+
+    init() throws {
+        store = SwiftDataWorkoutStore(container: try StoreFactory.container(at: memoryLocation()))
+        try store.add(simple("Old"))
+        model = QuickGenerateViewModel(store: store)
+    }
+
+    @Test func aNewFormShowsNoProblemsUntilASaveIsRefused() throws {
+        #expect(model.messages.isEmpty)
+        #expect(model.save() == nil)
+        #expect(model.showsIssues)
+        #expect(model.messages == ["Add at least one exercise."])
+        #expect(try store.all().map(\.name) == ["Old"])
+
+        // From then on the problems follow the form.
+        model.form.exercisesText = "Squat"
+        #expect(model.messages.isEmpty)
+        model.form.name = ""
+        #expect(model.messages == ["Give the workout a name."])
+    }
+
+    @Test func aValidFormIsSavedAtTheTopAndReturned() throws {
+        model.form.name = "Legs"
+        model.form.exercisesText = "Squat\nLunge\nBridge"
+        model.form.workSeconds = "40"
+        model.form.restSeconds = "20"
+        let expected = Workout(name: "Legs", blocks: [
+            .repeating(RepeatBlock(rounds: 3, workSeconds: 40, restSeconds: 20, exercises: ["Squat", "Lunge", "Bridge"])),
+        ])
+        #expect(model.summary == "3 rounds · 2:40 total")
+        #expect(model.roundsPlaceholder == "3")
+
+        #expect(model.save() == expected)
+        let all = try store.all()
+        #expect(all.map(\.name) == ["Legs", "Old"])
+        #expect(all[0].content == .workout(expected))
+        #expect(model.errorMessage == nil)
+        #expect(!model.showsIssues)
+    }
+
+    @Test func theSummaryCountsOneRound() {
+        #expect(model.summary == "1 round · 0:30 total")
+        #expect(model.roundsPlaceholder == "1")
+    }
+
+    @Test func aStoreThatRefusesSaysWhyAndReturnsNothing() {
+        let model = QuickGenerateViewModel(store: RefusingStore(rows: []))
+        model.form.exercisesText = "Squat"
+        #expect(model.save() == nil)
+        #expect(model.errorMessage == "Could not save: the disk is full")
+        #expect(!model.showsIssues)
+    }
+}

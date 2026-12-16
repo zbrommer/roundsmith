@@ -1,6 +1,6 @@
 # Architecture
 
-Roundsmith has two parts. `Core/` (package `WorkoutCore`) is everything the app knows about workouts and time. `App/` is everything that needs an iPhone: views, storage, audio, haptics. This doc covers `Core/`, the player and the audio layer.
+Roundsmith has two parts. `Core/` (package `WorkoutCore`) is everything the app knows about workouts and time. `App/` is everything that needs an iPhone: views, storage, audio, haptics. This doc covers `Core/`, saved workouts, the list and quick generate, the player and the audio layer.
 
 ## Core: `WorkoutCore`
 
@@ -12,6 +12,9 @@ Foundation only, Swift 6, value types that are `Sendable` and `Codable`. Tests: 
 | `Validation.swift` | `Workout.validate()` |
 | `Expansion.swift` | `Workout.expanded()` to `ExpandedWorkout` and `TimedStep` |
 | `QuickGenerate.swift` | `Workout.quick(...)` |
+| `QuickForm.swift` | the quick generate form as typed (`QuickForm`) and the sentence for each validation problem |
+| `WorkoutJSON.swift` | the saved bytes of a workout: write, read, and read only the version |
+| `ListOrder.swift` | `moving(fromOffsets:toOffset:)`, one place up or down, the name of a copy, `stepCount` |
 | `StarterTemplates.swift` | "Week 1" to "Week 8" and "Easy day", as data |
 | `CueText.swift` | the words spoken for a step or an event |
 | `Clock.swift` | `WorkoutClock`, `SystemClock`, `AnchoredClock`, `ManualClock` |
@@ -44,6 +47,7 @@ This is the stable form for saved workouts and for a future import from a file. 
 - `type` is `step` or `repeat`; the block's fields sit beside it. `tip` is left out when there is none.
 - A missing `version` reads as 1. A version above `modelVersion`, or an unknown `type`, is a decoding error.
 - A change to this form raises `modelVersion` and keeps reading the old one.
+- `WorkoutJSON.data(for:)` writes it with sorted keys, so one workout always gives the same bytes. `WorkoutJSON.version(in:)` reads only the `version` (1 when missing, nil when the bytes are not a JSON object). Core's tests hold the version 1 bytes of a workout with every block type (`frozenVersion1JSON`); every later model version must still read them.
 
 ### Validation and expansion
 
@@ -63,6 +67,8 @@ A workout with nothing left has no steps and a total of 0; the engine finishes i
 `Workout.quick(name:exercises:workSeconds:restSeconds:rounds:warmUp:coolDown:)` returns the warm-up steps, one repeat block and the cool-down steps. It does not check its input; validate the result.
 
 `StarterTemplates.all` is Week 1 to Week 8 then Easy day. The app copies them into its storage on first launch.
+
+`QuickForm` is the quick generate form as the user typed it. Number fields are text; `QuickForm.digits` keeps a field to digits and an empty field counts as 0. A time is a minutes field plus a seconds field, so 90 in the seconds field is accepted and means a minute and a half. Exercises are one per line. An empty rounds field means one round per exercise. Warm-up and cool-down minutes above 0 add one step each, named "Warm-up" and "Cool-down". `form.workout` goes through `Workout.quick`, `form.issues` is `validate()` on it, and `form.messages` are the sentences (`ValidationIssue.message`), each once.
 
 `CueText.spoken(for:)` gives the words for a step: "Go, chair squat" for work, "Easy" for rest, the step's name for warm-up and cool-down. Cue text is derived, never stored.
 
@@ -117,9 +123,51 @@ Known limit: the engine trusts its clock. If the phone's wall clock is changed d
 
 | Folder | Holds |
 |---|---|
-| `Templates/` | `TemplateListView`: the starter workouts from `StarterTemplates.all`, the entry screen until saved workouts exist |
+| `Storage/` | the SwiftData schema, the migration plan, `StoreFactory`, `SwiftDataWorkoutStore`, and `WorkoutStoring` with the value type `StoredWorkout` |
+| `Workouts/` | `WorkoutListView` (the entry screen) and `QuickGenerateView`, with their view models; `StoreErrorView` |
 | `Player/` | `PlayerViewModel`, `PlayerView`, `StepPalette`, and `Feedback.swift` (haptics, screen-awake, `AppServices`) |
 | `Audio/` | `CuePlaying` (the protocol), `CueAudioEngine` (session), `CueGraph` (nodes and scheduler), `SpeechRenderer`, `SilentCueAudio` (Debug only) |
+
+### Storage: saved workouts
+
+Workouts are saved with SwiftData, on the phone only. `RoundsmithApp` opens the store through `StoreFactory.openForLaunch()` before any view exists; the result is the list, or `StoreErrorView`.
+
+**Schema version 1** (`Storage/SchemaV1.swift`, `RoundsmithSchemaV1`):
+
+| Model | Properties |
+|---|---|
+| `SavedWorkout` | `id` (UUID), `name`, `sortOrder`, `createdAt`, `updatedAt`, `payload` (the workout's JSON form, as `WorkoutJSON` writes it), `payloadVersion` (`WorkoutModel.modelVersion` at the save) |
+| `StoreInfo` | `seedVersion`, `seededAt`; one row, the seed marker |
+
+- One row per workout, with the Core `Workout` as its JSON bytes. Core stays the only description of a workout; nothing is stored about blocks or steps outside the payload. `name` is a copy of the workout's name, rewritten on every save, and is what a row shows when its payload cannot be read. `name`, `sortOrder`, `payloadVersion` and `seedVersion` have default values; the other properties are set by each model's `init`.
+- **Two kinds of change.** When the workout's shape changes, Core raises `modelVersion` and keeps reading version 1: a stored row is untouched until the user saves that workout, so there is no SwiftData migration and nothing is rewritten at launch. When a row's shape changes, add `SchemaV2.swift`, a stage in `RoundsmithMigrationPlan` and a test that opens a store written by version 1. The container is always opened through the plan, so every store is a versioned one from the first build.
+- **`SchemaV1.swift` is frozen.** `tools/check.py` pins the SHA-256 of its text. No store file can be committed (the project has no binary fixtures and a store is a set of SQLite files), so the proof that a later build opens a version 1 store is a test that writes one from the types in that file and reopens it through the plan (`StoreFactoryTests`, which today reopens version 1 as version 1). That test only means something while the file still describes what phones hold; the pin is what keeps it so. The models, the schema enum and the plan are `nonisolated` (the app target is main-actor by default and SwiftData's protocols cannot be met by a main-actor type).
+- **A row that cannot be read is never dropped.** `StoredWorkout.content` is `.workout` or `.unreadable`: `.newerVersion(n)` when `payloadVersion` or the payload's own `version` is above `modelVersion`, `.damaged` otherwise. The row stays in the list under its name with a sentence saying which, keeps its place, cannot be started or copied, and its bytes are never rewritten (`update` and `duplicate` throw). Only the user's confirmed Delete removes it; for a newer-version row the confirmation says that updating the app would open it.
+- **A store that does not open, or cannot be seeded,** gives `StoreErrorView` ("Your workouts could not be opened" or "Roundsmith could not set up your workouts") with the error text. Nothing deletes, moves or replaces the file, and there is no fallback to a store in memory. `tools/check.py` refuses `deleteAllData` and `erase(`.
+- **Writes.** One `ModelContext` (the container's `mainContext`, autosave off), on the main actor. Every change ends in one save; a failed save rolls the context back and throws `WorkoutStoreError.saveFailed`, so memory matches disk. The save is a closure the store is given (`context.save` by default), which is how tests make it fail.
+- **Order.** `all()` sorts by `sortOrder`, then `createdAt`, then the id's string, so the order is fixed even if two rows share a sort order. Every add, duplicate, delete and move numbers the rows 0, 1, 2 from that order in the same save. New workouts go to the top; a copy goes directly below its original, named "<name> copy" (then "copy 2").
+- **Local only.** `StoreFactory` is the only file that names a container or a configuration, and every configuration says `cloudKitDatabase: .none`; tests get their containers from it too. The app has no entitlements, which is what rules iCloud out; the explicit `.none` is the second lock. The file is `Application Support/Roundsmith.store` (a unit test pins the name: a build that looked elsewhere would show an empty list). It keeps iOS's default file-protection class; complete protection would cut the app off from the store while the phone is locked during a workout. The store is part of the user's own device backup, which is what brings workouts back on a new phone.
+
+**Seeding** (`seedIfNeeded`, run inside `StoreFactory.open`, synchronously, before the store reaches a view model):
+
+| The store has | Seeding does |
+|---|---|
+| a marker row | nothing, whatever the list holds: a starter the user deleted stays deleted |
+| no marker, no workouts | writes the nine starters (fresh ids) and the marker in one save |
+| no marker, some workouts | writes only the marker |
+| a marker that cannot be read (the fetch throws) | throws: the app shows the set-up screen. An error is never read as "no marker" |
+
+A failed seed save rolls back and shows the set-up screen; the next launch tries again. Deleting the app deletes the store and the marker, so a fresh install seeds again. "Add the starter workouts" on the empty list (`addStarters()`) is the user's own act: it adds the nine at the top again and writes the marker when there is none.
+
+Debug builds accept two launch arguments for UI tests, both giving a store in memory: `-RoundsmithMemoryStore` (seeded) and `-RoundsmithEmptyStore` (marked as seeded, no workouts). A Release build ignores them.
+
+### Workout list and quick generate
+
+View models hold `StoredWorkout` values from `any WorkoutStoring` and read the list again after every change; no view sees a SwiftData object. A change that fails sets `errorMessage` (an alert) and leaves the list as it was.
+
+- **List.** A row shows the name and "21:30 · 21 steps". Tapping it opens the player. The row's "…" menu has Duplicate, Move up, Move down and Delete; swiping gives Delete and Duplicate; the Edit button gives drag handles. Delete always asks first. Row buttons are borderless, so the menu and the row are separate tap targets. An empty list offers Quick generate and "Add the starter workouts".
+- **Quick generate** (a sheet). `QuickGenerateViewModel` holds a `QuickForm`. The total ("8 rounds · 9:30 total"), the problems and the two buttons sit in a bar pinned to the bottom. Problems are shown only after a save was refused, then follow the form. **Save** adds the workout at the top of the list; **Save and start** also opens the player once the sheet has gone. Number fields use the number pad, with a Done button above the keyboard.
+- Not built yet: editing a saved workout and building one block by block (the builder, the next PR).
 
 ### Player view model
 
@@ -148,10 +196,10 @@ The session and the engine live in `CueAudioEngine`; only files under `Audio/` n
 - **Thread rules.** `AVAudioPlayerNode` raises Objective-C exceptions on misuse, which Swift cannot catch: `play()` is called only when `engine.isRunning`, every buffer comes from one factory in the nodes' format, and a cue due now is scheduled with no time. The app target is main-actor by default, so every closure that AVFoundation calls on its own thread is made in a `nonisolated` function or type and is `@Sendable`; it hops to the main actor and carries a schedule generation, and a callback from an older generation is dropped.
 - **Tests**: `CueGraphTests` runs the real graph in offline manual rendering mode and checks where sound starts and where there is silence. CI has no audio device, so nothing in CI proves the session, ducking, the background or the voice; the device check does. UI tests launch with `-RoundsmithSilentAudio`, which exists only in Debug builds.
 
-**On the phone (to be filled in after the first device build):** un-ducking by changing options on the active session: NOT YET CHECKED. A silent engine keeping the app alive for a whole locked workout: NOT YET CHECKED.
+**On the phone** (the owner's iPhone, build 0.2.0 (22), 2026-12-16): music is ducked during cues and not stopped; cues arrive with the screen locked; the voice rendered 18/18 phrases at 22050 Hz Float32 and the names are clear. Not yet confirmed: music returning to full volume between cues, and a whole locked workout of 10 minutes or more.
 
 ### Not built yet
 
-- **Storage** (SwiftData): saves workouts in the JSON form above (or fields that map to it one to one) and saves the engine snapshot of a workout in progress.
-- **Builder**: edits a `Workout`, shows `validate()` issues, and uses `Workout.quick` for the quick form.
+- **Builder**: creates and edits a saved `Workout` block by block and shows `validate()` issues.
+- **A workout in progress surviving a relaunch**: saving the engine snapshot. It needs a new model, so a new schema version.
 - **Later** (Watch, Live Activity, history): read the same `EngineState`, `EngineEvent`s and `EngineSnapshot`, which the player did not change.

@@ -43,6 +43,11 @@ Both exist; keep them true in the branch that changes what they describe.
 - `Core/` imports Foundation only: no SwiftUI, UIKit, SwiftData or AVFoundation. The engine reads time through an injected clock, so tests set the time.
 - Views read the engine through a view model. Audio, haptics and the screen-awake switch react to engine events; the engine never calls them.
 
+### Saved workouts
+- A workout is saved as Core's JSON form in one SwiftData row. `App/Roundsmith/Storage/SchemaV1.swift` is frozen (`tools/check.py` pins its hash): a change to what is stored is a new schema version with a migration stage and a test that opens a store written by the old one.
+- No code deletes, moves or replaces the store, and a row that cannot be read is kept and shown. Only the user deletes a workout, one at a time.
+- Every store is made in `StoreFactory` with `cloudKitDatabase: .none`; the app has no entitlements.
+
 ### Audio
 - The `audio` background mode is declared only because spoken cues must play with the screen locked. Nothing else may rely on it, and the App Review note explains it (`ios-release` skill).
 - The audio session, the engine and the speech synthesizer are named only in `App/Roundsmith/Audio/`. The session is active, and the engine runs, only while a workout is running; `tools/check.py` fails on any other background mode or keep-alive API.
