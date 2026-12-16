@@ -14,7 +14,7 @@ The last line says what happened:
 
 | Last line | Meaning |
 |---|---|
-| `check.py: PASS: 21 repo rules passed, 142 mutants caught, 6 allowed variants passed, 66 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
+| `check.py: PASS: 23 repo rules passed, 166 mutants caught, 8 allowed variants passed, 66 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
 | `check.py: PARTIAL: … Swift tests NOT run` (after `NOT a full run: Swift tests skipped`) | no `swift` here (the owner's PC); rules only, exit 0 |
 | `check.py: FAILED: …` | exit 1; the `FAIL:` lines above say why |
 
@@ -42,7 +42,9 @@ The last line says what happened:
 | no remote package | a remote package in the Xcode project, a `.package(` in a `Package.swift`, a tracked `Package.resolved`, Podfile or Cartfile |
 | privacy manifest | `App/Roundsmith/PrivacyInfo.xcprivacy` missing or unreadable, tracking on, a tracking domain, a collected data type |
 | project identity | a device family other than iPhone, no target with bundle ID `com.roundsmith.app`, an iOS minimum other than 18.0, a Swift version other than 6.0 |
-| background modes | any background mode but `audio`, as an `INFOPLIST_KEY_UIBackgroundModes` build setting or in any `.plist` under `App/` (a partial plist such as `App/Roundsmith-Info.plist`, beside the synchronized folder, is read like one inside it); the key written anywhere the rule does not read (two settings on one line, an `.xcconfig`, an `xcodebuild` command line in a workflow, nested in a property list); an `INFOPLIST_FILE` that is not a tracked `.plist` under `App/`, or that is set in an `.xcconfig` or a workflow. No mode at all passes, and so does exactly `audio` in either form |
+| background modes | anything but exactly `audio`, declared once: a `UIBackgroundModes` array in `App/Roundsmith-Info.plist`, which both configurations of the app target name as `INFOPLIST_FILE`. It fails on: no declaration (cues would stop when the screen locks); any other mode; the mode as an `INFOPLIST_KEY_UIBackgroundModes` build setting; the key in any other `.plist` under `App/`; the key written anywhere the rule does not read (an `.xcconfig`, an `xcodebuild` command line in a workflow, nested in a property list); an `INFOPLIST_FILE` that is another file, or that is set in an `.xcconfig` or a workflow |
+| audio in one place | `AVAudioSession`, `AVAudioEngine`, `AVSpeechSynthesizer`, `AVAudioPlayer…`, `AVPlayer`, `AudioServices…` in app or Core code outside `App/Roundsmith/Audio/` (test targets may name them); a `setCategory` line anywhere without `.mixWithOthers` on the same line, so write each call on one line |
+| no other keep-alive | `BGTask…`, `beginBackgroundTask`, `performExpiringActivity`, `CLLocationManager`, `.playAndRecord`, `.interruptSpokenAudioAndMixWithOthers` in `App/` or `Core/` |
 | no entitlements | a `.entitlements` file anywhere, or `CODE_SIGN_ENTITLEMENTS` in the project, an `.xcconfig` or a workflow |
 | private files | anything under `store/` tracked or about to be, `store/` not in `.gitignore`, a key or profile file |
 
@@ -66,7 +68,7 @@ No secrets, read-only token, plain `pull_request`.
 
 The `app` job shows as skipped on a PR that does not touch those paths; that is a pass.
 
-Artifact `app-test-results`, uploaded after a failed test run too: `screenshots/` (PNG files the UI tests attached, with a `manifest.json` naming them), `Roundsmith.xcresult`, `summary.json` (counts and the failures, readable without a Mac). After a repeated test run it also holds `first-attempt.xcresult` and `first-attempt-summary.json`; everything else is from the second attempt. Get it with `gh run download <run id> -n app-test-results -D <a folder under store/>`.
+Artifact `app-test-results`, uploaded after a failed test run too: `screenshots/` (PNG files the UI tests attached, with a `manifest.json` naming them), `Roundsmith.xcresult`, `summary.json` (counts and the failures, readable without a Mac). After a repeated test run it also holds `first-attempt.xcresult`, `first-attempt-summary.json` and `first-attempt-screenshots/`; everything else is from the second attempt. Get it with `gh run download <run id> -n app-test-results -D <a folder under store/>`.
 
 Simulator builds need no certificate: no team is set and Xcode gives them a local ad-hoc signature.
 
@@ -137,7 +139,7 @@ Hand-written and committed; no generator. Three targets: `Roundsmith` (the app),
 
 - **Adding a file needs no project edit.** The three folders `App/Roundsmith/`, `App/RoundsmithTests/` and `App/RoundsmithUITests/` are file-system synchronized groups: every file in a folder belongs to that folder's target. Put a Swift file, an asset or a resource in the folder and it is built.
 - `Core/` is a local package reference (`../Core`), product `WorkoutCore`, linked into the app only. Unit tests reach app code with `@testable import Roundsmith`.
-- There is no `Info.plist` file. Its keys are `INFOPLIST_KEY_…` build settings in the project (display name, launch screen, orientations, `ITSAppUsesNonExemptEncryption = NO`). A key with no such setting needs a `.plist` file under `App/`, named by `INFOPLIST_FILE` in the app target's settings; with `GENERATE_INFOPLIST_FILE` kept on it can be a partial one that holds only those keys. The `audio` background mode may be declared either way (`INFOPLIST_KEY_UIBackgroundModes = audio;` or a `UIBackgroundModes` array in that file); `tools/check.py` reads both and refuses any other mode.
+- The Info.plist is generated from `INFOPLIST_KEY_…` build settings in the project (display name, launch screen, orientations, `ITSAppUsesNonExemptEncryption = NO`) and merged with one partial file, `App/Roundsmith-Info.plist`, which holds only `UIBackgroundModes = [audio]`. Both configurations of the app target name it as `INFOPLIST_FILE` and keep `GENERATE_INFOPLIST_FILE` on. It sits beside the synchronized folder, not in it, so it is not also copied into the app as a resource. The unit test `AppSetupTests` runs inside the built app and fails unless its background modes are exactly `audio` and the generated keys are still there. The three Swift rules read code with `//` comments left out.
 - Swift 6 language mode everywhere. The app target also sets `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and `SWIFT_APPROACHABLE_CONCURRENCY = YES` (what Xcode sets for a new app): app code is main-actor isolated unless it says otherwise. The test targets do not set them, so a unit test of app code is marked `@MainActor`.
 - UI tests are XCTest classes with `@MainActor` test methods; Swift Testing cannot drive UI tests on the pinned Xcode. A UI test attaches screenshots with `XCTAttachment(screenshot:)` and `lifetime = .keepAlways`; those are what the artifact carries.
 - The app icon (`Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`) is the owner-approved "hammer hand": a blacksmith hammer as the hand of a timer ring, ember on cream. `python tools/make_icon.py <out.png>` redraws it (needs Pillow; run by hand, not in CI). A change to it is the owner's brand decision.

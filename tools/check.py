@@ -58,6 +58,22 @@ NETWORK_SYMBOLS = (
 # The project is Swift only; a file of another language would be compiled unseen by the Swift rules.
 OTHER_SOURCE_SUFFIXES = (".m", ".mm", ".c", ".cc", ".cpp", ".h", ".hpp", ".s", ".metal")
 BACKGROUND_MODES = {"audio"}
+# The one file that declares the background mode, and the app target's bundle ID line that marks its configurations.
+BACKGROUND_PLIST = "App/Roundsmith-Info.plist"
+# Audio APIs that only the audio layer (App/Roundsmith/Audio/) may name, so the session, the engine and the
+# synthesizer have one owner. Test targets are not shipped and may name them.
+AUDIO_FOLDER = "App/Roundsmith/Audio/"
+AUDIO_SYMBOLS = (
+    r"\bAVAudioSession\w*", r"\bAVAudioEngine\w*", r"\bAVSpeechSynthesizer\w*", r"\bAVAudioPlayer\w*",
+    r"\bAV(?:Queue)?Player\w*", r"\bAudioServices\w*",
+)
+# Ways to stay alive in the background, or to take other apps' audio, that the app never uses. The `audio`
+# background mode with a mixing playback session is the only one.
+KEEP_ALIVE_SYMBOLS = (
+    r"\bBGTask\w*", r"\bBG(?:AppRefresh|Processing|ContinuedProcessing)\w*", r"\bbeginBackgroundTask\w*",
+    r"\bperformExpiringActivity\w*", r"\bCLLocationManager\w*", r"\bplayAndRecord\b",
+    r"\binterruptSpokenAudioAndMixWithOthers\b",
+)
 
 # The judge: the step that runs this file, written exactly like this in both workflows.
 CHECK_COMMAND = "python3 tools/check.py"
@@ -742,10 +758,12 @@ def rule_privacy_manifest(repo: Repo) -> list[str]:
     return fails
 
 
-def pbx_settings(text: str, key: str) -> list[str]:
-    """Every value the project gives a build setting, conditional forms (`"KEY[sdk=...]"`) included."""
+def pbx_settings(text: str, key: str, only: str | None = None) -> list[str]:
+    """Every value the project gives a build setting, conditional forms (`"KEY[sdk=...]"`) included.
+    With `only`, just the values equal to it."""
     pattern = rf'^\s*"?{re.escape(key)}(?:\[[^\]]*\])*"? = ([^;]*);'
-    return [value.strip().strip('"') for value in re.findall(pattern, text, re.M)]
+    values = [value.strip().strip('"') for value in re.findall(pattern, text, re.M)]
+    return values if only is None else [value for value in values if value == only]
 
 
 def rule_project_identity(repo: Repo) -> list[str]:
@@ -768,11 +786,13 @@ def rule_project_identity(repo: Repo) -> list[str]:
 
 
 def rule_background_modes(repo: Repo) -> list[str]:
-    """No background mode, or exactly `audio` (spoken cues with the screen locked), whichever way it is
-    declared: an INFOPLIST_KEY_UIBackgroundModes build setting or an Info.plist file. Any other way of
-    setting it fails, because this rule would not read it."""
+    """Exactly `audio` (spoken cues with the screen locked), declared once: in `App/Roundsmith-Info.plist`,
+    which both configurations of the app target name as INFOPLIST_FILE. A missing declaration fails too,
+    because without it cues stop when the screen locks. Any other mode, and any other way of setting one
+    (a build setting, another plist, a command line, an .xcconfig), fails."""
     fails = []
     modes: set[str] = set()
+    declaring: set[str] = set()
     for path in repo.under("App/", ".pbxproj"):
         text = repo.files[path]
         values = pbx_settings(text, "INFOPLIST_KEY_UIBackgroundModes")
@@ -781,6 +801,9 @@ def rule_background_modes(repo: Repo) -> list[str]:
                          "`INFOPLIST_KEY_UIBackgroundModes = audio;` line per configuration)")
         for value in values:
             modes |= set(re.findall(r"[^\s,()\"']+", value))
+        if values:
+            fails.append(f"{path}: the background mode is declared in {BACKGROUND_PLIST} only, not as an "
+                         "INFOPLIST_KEY_UIBackgroundModes build setting")
         # An Info.plist the project names must be one the loop below reads.
         named = pbx_settings(text, "INFOPLIST_FILE")
         if len(re.findall(r"(?<![A-Z_])INFOPLIST_FILE(?![A-Z_])", text)) != len(named):
@@ -791,6 +814,13 @@ def rule_background_modes(repo: Repo) -> list[str]:
             if not (target.startswith("App/") and target.endswith(".plist") and target in repo.files):
                 fails.append(f"{path}: INFOPLIST_FILE = {value}: not a tracked `.plist` file under App/, so its "
                              "background modes cannot be read")
+            elif target != BACKGROUND_PLIST:
+                fails.append(f"{path}: INFOPLIST_FILE = {value}: the app's Info.plist file is {BACKGROUND_PLIST}")
+        configurations = len(pbx_settings(text, "PRODUCT_BUNDLE_IDENTIFIER", only="com.roundsmith.app"))
+        if len(named) != configurations:
+            fails.append(f"{path}: INFOPLIST_FILE is set {len(named)} time(s); it must be set once in each of the "
+                         f"app target's {configurations} configurations (Debug and Release), so every build "
+                         "declares the background mode")
     for path in repo.under("App/", ".plist"):
         try:
             plist = plistlib.loads(repo.files[path].encode("utf-8"))
@@ -809,6 +839,11 @@ def rule_background_modes(repo: Repo) -> list[str]:
             fails.append(f"{path}: UIBackgroundModes appears somewhere this check does not read")
         else:
             modes |= set(declared)
+            if "UIBackgroundModes" in plist:
+                declaring.add(path)
+    if declaring - {BACKGROUND_PLIST}:
+        fails.append(f"{sorted(declaring - {BACKGROUND_PLIST})}: UIBackgroundModes is declared in "
+                     f"{BACKGROUND_PLIST} only")
     for path in sorted(repo.files):
         if not path.endswith((".yml", ".yaml", ".xcconfig")):
             continue
@@ -821,7 +856,46 @@ def rule_background_modes(repo: Repo) -> list[str]:
     if modes - BACKGROUND_MODES:
         fails.append(f"App/: background mode {sorted(modes - BACKGROUND_MODES)}; only `audio` is allowed, "
                      "for spoken cues with the screen locked")
+    if BACKGROUND_MODES - modes:
+        fails.append(f"{BACKGROUND_PLIST}: must declare UIBackgroundModes = [audio]; without it spoken cues "
+                     "stop when the screen locks")
     return fails
+
+
+def swift_symbol_fails(repo: Repo, paths: list[str], symbols: tuple[str, ...], why: str) -> list[str]:
+    """One failure for each line of `paths` whose code (comments left out) names one of `symbols`."""
+    fails = []
+    pattern = re.compile("|".join(symbols))
+    for path in paths:
+        for number, line in enumerate(repo.files[path].splitlines(), 1):
+            m = pattern.search(swift_code(line))
+            if m:
+                fails.append(f"{path}:{number}: `{m.group(0)}` {why}")
+    return fails
+
+
+def rule_audio_one_place(repo: Repo) -> list[str]:
+    """The audio session, the engine, the synthesizer and every other player are named only under
+    App/Roundsmith/Audio/, and every `setCategory(` line there mixes with other audio."""
+    shipped = [p for p in repo.under("App/Roundsmith/", ".swift") + repo.under("Core/Sources/", ".swift")
+               if not p.startswith(AUDIO_FOLDER)]
+    fails = swift_symbol_fails(repo, shipped, AUDIO_SYMBOLS,
+                               f"is named outside {AUDIO_FOLDER}; the audio layer is the only owner of the "
+                               "session and of everything that plays sound")
+    for path in repo.under("App/", ".swift") + repo.under("Core/", ".swift"):
+        for number, line in enumerate(repo.files[path].splitlines(), 1):
+            code = swift_code(line)
+            if "setCategory" in code and ".mixWithOthers" not in code:
+                fails.append(f"{path}:{number}: `setCategory` without `.mixWithOthers` on the same line; the "
+                             "session always mixes, so other apps' audio is never stopped")
+    return fails
+
+
+def rule_no_keep_alive(repo: Repo) -> list[str]:
+    return swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"), KEEP_ALIVE_SYMBOLS,
+                              "keeps the app alive in the background, records, or stops other apps' audio; the "
+                              "`audio` background mode with a mixing playback session is the only way the app "
+                              "runs in the background")
 
 
 def rule_no_entitlements(repo: Repo) -> list[str]:
@@ -1097,7 +1171,17 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("iPad added for one SDK", sub(PBXPROJ, r"(TARGETED_DEVICE_FAMILY = 1;)",
                                        r'\1\n\t\t\t\t"TARGETED_DEVICE_FAMILY[sdk=iphoneos*]" = "1,2";')),
     ]),
-    ("no background mode but audio, as a build setting or in an Info.plist", rule_background_modes, [
+    ("the background mode is exactly audio, declared in App/Roundsmith-Info.plist", rule_background_modes, [
+        ("the declaration emptied", sub(BACKGROUND_PLIST, r"<array>\s*<string>audio</string>\s*</array>", "<array/>")),
+        ("the key removed from the plist", sub(BACKGROUND_PLIST, r"<key>UIBackgroundModes</key>\s*<array>\s*<string>audio</string>\s*</array>", "")),
+        ("the plist deleted and no longer named", lambda r: sub(
+            PBXPROJ, r'^\s*INFOPLIST_FILE = "Roundsmith-Info\.plist";\n', "", count=0)(r.drop(BACKGROUND_PLIST))),
+        ("the plist not named by one configuration", sub(PBXPROJ, r'^\s*INFOPLIST_FILE = "Roundsmith-Info\.plist";\n', "")),
+        ("audio as a build setting beside the plist", setting("INFOPLIST_KEY_UIBackgroundModes = audio;")),
+        ("audio in a second plist", add("App/Roundsmith/Info.plist", info_plist("<array><string>audio</string></array>"))),
+        ("the app pointed at another plist with audio", lambda r: sub(
+            PBXPROJ, r'INFOPLIST_FILE = "Roundsmith-Info\.plist";', "INFOPLIST_FILE = Roundsmith/Info.plist;", count=0)(
+            r.put("App/Roundsmith/Info.plist", info_plist("<array><string>audio</string></array>")))),
         ("a second mode beside audio", setting('INFOPLIST_KEY_UIBackgroundModes = "audio location";')),
         ("one other mode", setting("INFOPLIST_KEY_UIBackgroundModes = fetch;")),
         ("a mode for one SDK", setting('"INFOPLIST_KEY_UIBackgroundModes[sdk=iphoneos*]" = "audio fetch";')),
@@ -1125,6 +1209,32 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "App/Roundsmith/Data.plist", '<plist version="1.0"><array><dict><key>UIBackgroundModes</key>'
             "<array><string>fetch</string></array></dict></array></plist>\n")),
     ]),
+    ("audio APIs only in the audio layer, and the session always mixes", rule_audio_one_place, [
+        ("the session in a view", add("App/Roundsmith/Mutant.swift", "import AVFoundation\nlet s = AVAudioSession.sharedInstance()\n")),
+        ("an engine in the view model folder", add("App/Roundsmith/Player/Mutant.swift", "import AVFoundation\nlet e = AVAudioEngine()\n")),
+        ("live speech outside the audio layer", add("App/Roundsmith/Mutant.swift", "import AVFoundation\nlet s = AVSpeechSynthesizer()\n")),
+        ("an AVAudioPlayer in a view", add("App/Roundsmith/Mutant.swift", "import AVFoundation\nvar p: AVAudioPlayer?\n")),
+        ("an AVPlayer in a view", add("App/Roundsmith/Mutant.swift", "import AVFoundation\nlet p = AVPlayer()\n")),
+        ("a system sound in a view", add("App/Roundsmith/Mutant.swift", "import AudioToolbox\nAudioServicesPlaySystemSound(1104)\n")),
+        ("the session in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "let s = AVAudioSession.sharedInstance()\n")),
+        ("a session that does not mix", add(AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback)\n")),
+        ("ducking without mixing", add(
+            AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback, mode: .default, options: [.duckOthers])\n")),
+        ("the options on another line", add(
+            AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback, mode: .default,\n    options: [.mixWithOthers])\n")),
+        ("mixing only in a comment", add(AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback) // .mixWithOthers\n")),
+    ]),
+    ("no other way to stay alive in the background", rule_no_keep_alive, [
+        ("a background task scheduler", add("App/Roundsmith/Mutant.swift", "import Foundation\nBGTaskScheduler.shared.cancelAllTaskRequests()\n")),
+        ("a UIKit background task", add("App/Roundsmith/Mutant.swift", "import UIKit\nlet t = UIApplication.shared.beginBackgroundTask()\n")),
+        ("an expiring activity", add(
+            "App/Roundsmith/Mutant.swift", 'import Foundation\nProcessInfo.processInfo.performExpiringActivity(withReason: "x") { _ in }\n')),
+        ("a location manager", add("App/Roundsmith/Mutant.swift", "let m = CLLocationManager()\n")),
+        ("a recording session", add(
+            AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playAndRecord, options: [.mixWithOthers])\n")),
+        ("stopping spoken audio in other apps", add(
+            AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback, options: [.mixWithOthers, .interruptSpokenAudioAndMixWithOthers])\n")),
+    ]),
     ("no entitlements", rule_no_entitlements, [
         ("an entitlements file in the app folder", lambda r: r.track("App/Roundsmith/Roundsmith.entitlements")),
         ("an entitlements file elsewhere", lambda r: r.track("Config/App.Entitlements")),
@@ -1145,17 +1255,23 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
 # The other half of a self-test: repos a rule must still pass. Without these, a rule that fails on every
 # background mode (`audio` too) would catch all its mutants and block the next card.
 ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
-    ("no background mode but audio, as a build setting or in an Info.plist", rule_background_modes, [
-        ("audio as a build setting", setting("INFOPLIST_KEY_UIBackgroundModes = audio;")),
-        ("audio as a quoted build setting for one SDK", setting('"INFOPLIST_KEY_UIBackgroundModes[sdk=iphoneos*]" = "audio";')),
-        ("audio in an Info.plist the project names", lambda r: setting("INFOPLIST_FILE = Roundsmith/Info.plist;")(
-            r.put("App/Roundsmith/Info.plist", info_plist("<array><string>audio</string></array>")))),
-        ("audio in a partial plist beside the app folder", lambda r: setting("INFOPLIST_FILE = \"Roundsmith-Info.plist\";")(
-            r.put("App/Roundsmith-Info.plist", info_plist("<array><string>audio</string></array>")))),
-        ("bundled data with an array at the top", add(
+    ("the background mode is exactly audio, declared in App/Roundsmith-Info.plist", rule_background_modes, [
+        ("the plist written on one line", add(BACKGROUND_PLIST, info_plist("<array><string>audio</string></array>"))),
+        ("the plist named through $(SRCROOT)", sub(
+            PBXPROJ, r'INFOPLIST_FILE = "Roundsmith-Info\.plist";', 'INFOPLIST_FILE = "$(SRCROOT)/Roundsmith-Info.plist";', count=0)),
+        ("bundled data with an array at the top, beside the declaration", add(
             "App/Roundsmith/Templates.plist", '<plist version="1.0"><array><string>Tabata</string></array></plist>\n')),
-        ("an Info.plist without background modes", add(
-            "App/Roundsmith/Info.plist", '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n')),
+        ("another property list without background modes, beside the declaration", add(
+            "App/Roundsmith/Settings.plist", '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n')),
+    ]),
+    ("audio APIs only in the audio layer, and the session always mixes", rule_audio_one_place, [
+        ("the engine in a unit test", add("App/RoundsmithTests/Mutant.swift", "import AVFoundation\nlet engine = AVAudioEngine()\n")),
+        ("the session named in a comment in a view", add("App/Roundsmith/Mutant.swift", "// AVAudioSession lives in Audio/\nlet x = 1\n")),
+        ("ducking with mixing in the audio layer", add(
+            AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])\n")),
+    ]),
+    ("no other way to stay alive in the background", rule_no_keep_alive, [
+        ("a background task named in a comment", add("App/Roundsmith/Mutant.swift", "// no BGTaskScheduler here\nlet x = 1\n")),
     ]),
 ]
 
