@@ -67,7 +67,11 @@ import Testing
     @Test func distantCuesAreSeparateWindowsInTimeOrder() {
         let spans = [CueSpan(start: 60, duration: 1), CueSpan(start: 0, duration: 1)]
         let windows = CuePlan.duckWindows(for: spans, lead: 0.35, tail: 0.25, joinGap: 1.5)
-        #expect(windows == [DuckWindow(start: -0.35, end: 1.25), DuckWindow(start: 59.65, end: 61.25)])
+        #expect(windows.count == 2)
+        let edges = windows.flatMap { [$0.start, $0.end] }
+        for (edge, expected) in zip(edges, [-0.35, 1.25, 59.65, 61.25]) {
+            #expect(abs(edge - expected) < 1e-9)
+        }
     }
 
     @Test func noSpansGiveNoWindows() {
