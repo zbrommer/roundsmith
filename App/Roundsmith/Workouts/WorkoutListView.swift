@@ -28,7 +28,11 @@ struct WorkoutListView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if model.rows.isEmpty {
+                if let loadError = model.loadError {
+                    StoreErrorView(title: "Your workouts could not be read", detail: loadError) {
+                        model.reload()
+                    }
+                } else if model.rows.isEmpty {
                     emptyState
                 } else {
                     list
@@ -37,7 +41,7 @@ struct WorkoutListView: View {
             .navigationTitle(AppInfo.name)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if !model.rows.isEmpty {
+                    if model.loadError == nil, !model.rows.isEmpty {
                         EditButton()
                             .accessibilityIdentifier("list.edit")
                     }
@@ -48,6 +52,7 @@ struct WorkoutListView: View {
                     } label: {
                         Label("Quick generate", systemImage: "plus")
                     }
+                    .disabled(model.loadError != nil)
                     .accessibilityIdentifier("list.quick")
                 }
             }
@@ -240,11 +245,12 @@ struct WorkoutListView: View {
     }
 }
 
-/// Shown instead of the list when the store did not open or could not be set up. Nothing is deleted or
-/// replaced; the file stays as it is for a build that can read it.
+/// Shown instead of the list when the store did not open, could not be set up, or could not be read.
+/// Nothing is deleted or replaced; the file stays as it is. "Try again" does the same thing once more.
 struct StoreErrorView: View {
     let title: String
     let detail: String
+    let retry: () -> Void
 
     var body: some View {
         ContentUnavailableView {
@@ -253,7 +259,10 @@ struct StoreErrorView: View {
             Text("Roundsmith has not changed or deleted anything.")
             Text(detail)
                 .font(.footnote)
+        } actions: {
+            Button("Try again", action: retry)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("storeError.retry")
         }
-        .accessibilityIdentifier("storeError")
     }
 }

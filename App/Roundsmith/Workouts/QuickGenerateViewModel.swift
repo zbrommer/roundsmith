@@ -11,6 +11,9 @@ final class QuickGenerateViewModel {
     /// False until Save is pressed with something wrong, so a new form does not open with complaints.
     private(set) var showsIssues = false
     var errorMessage: String?
+    /// True once the workout has been saved. A second press (a double tap, or a tap while the sheet is
+    /// closing) then saves nothing.
+    private(set) var isSaved = false
 
     @ObservationIgnored private let store: any WorkoutStoring
 
@@ -35,8 +38,10 @@ final class QuickGenerateViewModel {
     }
 
     /// Saves the workout at the top of the list and returns it. Returns nil, and saves nothing, when the
-    /// form has problems (they are then shown) or when the store refuses (`errorMessage` says why).
+    /// form has problems (they are then shown), when the store refuses (`errorMessage` says why), or when
+    /// this form has already been saved.
     func save() -> Workout? {
+        guard !isSaved else { return nil }
         let workout = form.workout
         guard workout.isValid else {
             showsIssues = true
@@ -44,6 +49,7 @@ final class QuickGenerateViewModel {
         }
         do {
             try store.add(workout)
+            isSaved = true
             return workout
         } catch {
             errorMessage = WorkoutListViewModel.text(for: error)

@@ -109,6 +109,13 @@ let frozenVersion1Workout = Workout(name: "Frozen", blocks: [
         #expect(QuickForm.digits("-5") == "5")
         #expect(QuickForm.digits("1.5") == "15")
         #expect(QuickForm.digits("") == "")
+        // Digits of other scripts count, written as 0 to 9: Arabic-Indic, Persian, Devanagari.
+        #expect(QuickForm.digits("\u{0663}\u{0660}") == "30")
+        #expect(QuickForm.digits("\u{06F4}\u{06F5}") == "45")
+        #expect(QuickForm.digits("\u{0967}\u{0968}") == "12")
+        #expect(QuickForm.number("\u{0664}\u{0665}") == 45)
+        // A fraction or a circled number is not a digit.
+        #expect(QuickForm.digits("\u{00BD}\u{2468}") == "")
     }
 
     @Test func readsANumberField() {
