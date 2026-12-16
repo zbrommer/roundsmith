@@ -14,7 +14,7 @@ The last line says what happened:
 
 | Last line | Meaning |
 |---|---|
-| `check.py: PASS: 27 repo rules passed, 216 mutants caught, 15 allowed variants passed, 85 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
+| `check.py: PASS: 27 repo rules passed, 216 mutants caught, 15 allowed variants passed, 99 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
 | `check.py: PARTIAL: … Swift tests NOT run` (after `NOT a full run: Swift tests skipped`) | no `swift` here (the owner's PC); rules only, exit 0 |
 | `check.py: FAILED: …` | exit 1; the `FAIL:` lines above say why |
 
