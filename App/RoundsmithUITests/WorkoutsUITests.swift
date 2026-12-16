@@ -30,14 +30,13 @@ final class WorkoutsUITests: XCTestCase {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    /// Puts the caret at the end of a text field, deletes what it holds and types `text`.
+    /// Types into a number field that is still empty, then closes the keyboard. (An empty field, because
+    /// where a tap puts the caret in a field that already holds text is not something a test can rely on.)
     @MainActor
-    private func replaceText(_ app: XCUIApplication, in field: XCUIElement, with text: String) {
+    private func type(_ app: XCUIApplication, _ text: String, into field: XCUIElement) {
         XCTAssertTrue(wait(for: field, toMatch: "isHittable == true"), "a field is not on screen: \(field)")
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        let held = (field.value as? String) ?? ""
-        let deletes = String(repeating: XCUIKeyboardKey.delete.rawValue, count: held.count)
-        app.typeText(deletes + text)
+        field.tap()
+        app.typeText(text)
         closeKeyboard(app)
     }
 
@@ -72,9 +71,11 @@ final class WorkoutsUITests: XCTestCase {
         exercises.tap()
         app.typeText("Squat\nLunge")
         closeKeyboard(app)
-        replaceText(app, in: app.textFields["quick.work.seconds"], with: "5")
-        replaceText(app, in: app.textFields["quick.rest.seconds"], with: "4")
-        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "2 rounds · 0:14 total"),
+        // Work 1 min + the 30 s already there, rest 2 min + 30 s, 3 rounds: 3 x 90 + 2 x 150 = 570 s.
+        type(app, "1", into: app.textFields["quick.work.minutes"])
+        type(app, "2", into: app.textFields["quick.rest.minutes"])
+        type(app, "3", into: app.textFields["quick.rounds"])
+        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "3 rounds · 9:30 total"),
                       "the total did not follow the form: \(summary.label)")
         shoot(app, "11-quick-form-filled")
 
@@ -83,8 +84,8 @@ final class WorkoutsUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 10), "Save and start did not open the player")
         XCTAssertEqual(app.staticTexts["player.kind"].label, "WORK")
         XCTAssertEqual(app.staticTexts["player.stepName"].label, "Squat")
-        XCTAssertEqual(app.staticTexts["player.round"].label, "Round 1 of 2")
-        XCTAssertEqual(app.staticTexts["player.countdown"].label, "5 seconds left in this step")
+        XCTAssertEqual(app.staticTexts["player.round"].label, "Round 1 of 3")
+        XCTAssertEqual(app.staticTexts["player.countdown"].label, "90 seconds left in this step")
         XCTAssertEqual(app.staticTexts["player.next"].label, "Next: Rest")
         shoot(app, "12-quick-started")
 
