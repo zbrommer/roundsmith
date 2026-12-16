@@ -76,7 +76,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
-    timeout-minutes: 30
+    # Room for the slowest path: the build, a 10 minute wait for the Simulator, and the test step's 40.
+    timeout-minutes: 60
     env:
       XCODE: "27.2"
       XCODE_BUILD: "27B52"
@@ -118,19 +119,48 @@ jobs:
           print(device["udid"])
           print(runtime, device["name"], file=sys.stderr)')
           echo "DEV=$DEV" >> "$GITHUB_ENV"
+      # Start the Simulator now, so it boots while the app builds. A cold Simulator once took 5.5 minutes
+      # to come up inside the test step, and the UI test then failed to launch the app.
+      - name: Start the simulator
+        run: xcrun simctl boot "$DEV" || echo "::notice::simctl boot did not start the Simulator (already booted?); the wait step below boots it"
       # Simulator builds need no certificate: Xcode gives them a local ad-hoc signature, and no team is set.
       - name: Build for testing
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project App/Roundsmith.xcodeproj -scheme Roundsmith \
             -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd"
+      # Blocks until the Simulator has finished booting (and boots it, should the step above not have).
+      - name: Wait for the simulator
+        timeout-minutes: 10
+        run: xcrun simctl bootstatus "$DEV" -b
+      # A failed test run is repeated once, after a restart of the Simulator, because a Simulator that
+      # does not answer fails tests that are fine. Both attempts run every test, so a test that is really
+      # broken fails twice and the step fails. A pass on the second attempt is not silent: this step and
+      # the count step each leave a warning, and the first attempt's result bundle and summary stay in
+      # the artifact (first-attempt.xcresult, first-attempt-summary.json).
+      # The limit covers two test runs at the slowest seen so far (14 minutes, with a Simulator that did not
+      # answer) and the restart between them, so a Simulator that hangs cannot hold the Mac for the whole job.
       - name: Unit and UI tests
+        timeout-minutes: 40
         run: |
-          set -o pipefail
+          set -euo pipefail
           mkdir -p "$OUT"
-          xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
-            -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
-            -parallel-testing-enabled NO -resultBundlePath "$OUT/Roundsmith.xcresult"
+          run_tests() {
+            xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
+              -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
+              -parallel-testing-enabled NO -resultBundlePath "$OUT/Roundsmith.xcresult"
+          }
+          if run_tests; then exit 0; fi
+          echo "::warning::The app tests failed on the first attempt. Restarting the Simulator and running them once more; the first attempt is kept in the artifact."
+          echo "TESTS_RETRIED=1" >> "$GITHUB_ENV"
+          if [ -d "$OUT/Roundsmith.xcresult" ]; then
+            mv "$OUT/Roundsmith.xcresult" "$OUT/first-attempt.xcresult"
+            xcrun xcresulttool get test-results summary --path "$OUT/first-attempt.xcresult" > "$OUT/first-attempt-summary.json" \
+              || echo "::warning::could not write the first attempt's summary; its result bundle is still in the artifact"
+          fi
+          xcrun simctl shutdown "$DEV" || echo "the Simulator was not running"
+          xcrun simctl bootstatus "$DEV" -b
+          run_tests
       # Runs after failed tests too, so the artifact of a red run has the screenshots and the summary, which
       # can be read without a Mac (the result bundle cannot).
       - name: Export screenshots and summary
@@ -148,7 +178,7 @@ jobs:
           set -euo pipefail
           SHOTS=$(find "$OUT/screenshots" -type f -name '*.png' | wc -l | tr -d ' ')
           python3 - "$OUT/summary.json" "$SHOTS" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import json, sys
+          import json, os, sys
           summary = json.load(open(sys.argv[1]))
           shots = int(sys.argv[2])
           counts = {key: summary[key] for key in ("passedTests", "failedTests", "skippedTests")}
@@ -159,6 +189,9 @@ jobs:
               sys.exit(f"::error::expected at least one unit test and one UI test to pass: {line}")
           if shots < 1:
               sys.exit(f"::error::the UI test left no screenshot in the result bundle: {line}")
+          if os.environ.get("TESTS_RETRIED") == "1":
+              print("::warning::App tests passed only on the SECOND attempt; read first-attempt-summary.json in the artifact for what failed first")
+              line += ", on the second attempt"
           print(f"App tests PASS: {line}")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

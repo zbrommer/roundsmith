@@ -7,14 +7,14 @@ Read this when you touch `.github/workflows/`, `tools/check.py`, the Xcode proje
 One command, Python standard library only. It runs three things in order; the Swift tests run only when the rules and their self-test pass:
 
 1. **Repo rules** (`RULES` in the file). Each rule reads the repo and lists its failures with file and line.
-2. **Self-test.** Every rule has mutants: the same files with one thing broken (a tag instead of a SHA, `import SwiftUI` in `Core/`, tracking switched on in the privacy manifest). A mutant its rule does not catch fails the run, and so does a mutant that can no longer be built. When you add a rule, add the mutants that prove it can fail.
+2. **Self-test.** Every rule has mutants: the same files with one thing broken (a tag instead of a SHA, `import SwiftUI` in `Core/`, tracking switched on in the privacy manifest). A mutant its rule does not catch fails the run, and so does a mutant that can no longer be built. When you add a rule, add the mutants that prove it can fail. A rule can also have allowed variants (`ALLOWED`): repos it must still pass, such as the `audio` background mode in each of its two forms. A refused variant fails the run.
 3. **`swift test --package-path Core`**, when `swift` is on PATH. Exit 0 with no countable passed test is a failure.
 
 The last line says what happened:
 
 | Last line | Meaning |
 |---|---|
-| `check.py: PASS: 18 repo rules passed, 78 mutants caught, 1 Swift tests passed` | a full run |
+| `check.py: PASS: 21 repo rules passed, 142 mutants caught, 6 allowed variants passed, 66 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
 | `check.py: PARTIAL: … Swift tests NOT run` (after `NOT a full run: Swift tests skipped`) | no `swift` here (the owner's PC); rules only, exit 0 |
 | `check.py: FAILED: …` | exit 1; the `FAIL:` lines above say why |
 
@@ -27,12 +27,13 @@ The last line says what happened:
 | both workflows exist | `pr-check.yml` or `ios.yml` missing |
 | actions pinned | a `uses:` that is not `owner/repo@<40-hex SHA> # vX.Y.Z`, or is written in another shape (flow mapping, quoted key) |
 | top-level permissions | anything but `permissions:` / `contents: read` at the top of a workflow |
-| no `${{ }}` inside `run:` | an expression in a script; outside scripts, an expression anywhere but an `if:` or a key directly under `env:`, `outputs:` or `concurrency:` |
+| no `${{ }}` inside `run:` | an expression in a script; outside scripts, an expression anywhere but an `if:` or a key directly under `env:`, `outputs:` or `concurrency:`; an expression anywhere inside a block scalar that is not a `run:` script, whatever its line looks like. Every line is read, a line that starts with `#` too |
 | timeouts | a job without `timeout-minutes: <number>` |
-| secrets | a secret outside `ios.yml`; in `ios.yml`, one that is not a signing secret, or is anywhere but the `env:` of a single `run:` step (not a job's `env:`, not a step that `uses:` an action); `pull_request_target` anywhere |
+| secrets | the word `secrets` on any line outside `ios.yml`, a line that starts with `#` too; in `ios.yml`, a secret that is not a signing secret, or is anywhere but the `env:` of a single `run:` step (not a job's `env:`, not a step that `uses:` an action, not a comment); `pull_request_target` anywhere |
 | triggers | `pr-check.yml` not on exactly `pull_request` + `push`; `ios.yml` not on exactly `workflow_dispatch`; a `write` permission outside `ios.yml` |
 | concurrency | `ios.yml` not in group `ios-mac` with `cancel-in-progress: false`; another workflow naming `ios-mac`; `pr-check.yml` without a group |
 | Xcode pin | `XCODE` / `XCODE_BUILD` missing, or different between the two workflows; no `xcode-select` of the pin |
+| the judge | `continue-on-error` or `defaults:` on any line of any workflow; a top-level key other than `name`, `on`, `permissions`, `concurrency`, `jobs`; in `pr-check.yml`, an `on:` block that is not exactly `pull_request` and `push`, each with `branches: [main]` (no path filter); a `check` job without the check step (`run: python3 tools/check.py`, `env:` with only `CHECK_REQUIRE_SWIFT: "1"`, no key but `name:` beside them), with any key but `runs-on`, `timeout-minutes`, `steps`, or with a step that is not the check step, the checkout (`with:` only `persist-credentials: false`) or the version prints; in `ios.yml`, a job with a key other than `runs-on`, `timeout-minutes`, `env`, `steps` or an `env:` variable other than `XCODE`, `XCODE_BUILD`, or whose first four steps are not: the main-only guard (character for character), the checkout, the Xcode selection (its script matches `IOS_SELECT_XCODE_SHA256`) and the check step |
 | Core imports | a `Core/Sources` file importing anything but Foundation; a Core test importing more than Foundation, Testing, XCTest, WorkoutCore |
 | App imports | an `App/` Swift file importing a module that is not in `APP_IMPORTS` |
 | no networking API | `URLSession`, `URLRequest`, `NWConnection`, `WKWebView`, `AsyncImage`, `CFSocket…`, `CFStream…` and the like in `App/` or `Core/`, and any web address (`https://`, `http://`, `ws://`) outside a `//` comment, since `Data(contentsOf:)` fetches whatever URL it is given |
@@ -40,12 +41,18 @@ The last line says what happened:
 | readable | a file the rules read that is not UTF-8 text (a binary property list, for one) |
 | no remote package | a remote package in the Xcode project, a `.package(` in a `Package.swift`, a tracked `Package.resolved`, Podfile or Cartfile |
 | privacy manifest | `App/Roundsmith/PrivacyInfo.xcprivacy` missing or unreadable, tracking on, a tracking domain, a collected data type |
-| project identity | a device family other than iPhone, no target with bundle ID `com.roundsmith.app`, an iOS minimum other than 18.0, a Swift version other than 6.0, a background mode other than `audio` |
+| project identity | a device family other than iPhone, no target with bundle ID `com.roundsmith.app`, an iOS minimum other than 18.0, a Swift version other than 6.0 |
+| background modes | any background mode but `audio`, as an `INFOPLIST_KEY_UIBackgroundModes` build setting or in any `.plist` under `App/` (a partial plist such as `App/Roundsmith-Info.plist`, beside the synchronized folder, is read like one inside it); the key written anywhere the rule does not read (two settings on one line, an `.xcconfig`, an `xcodebuild` command line in a workflow, nested in a property list); an `INFOPLIST_FILE` that is not a tracked `.plist` under `App/`, or that is set in an `.xcconfig` or a workflow. No mode at all passes, and so does exactly `audio` in either form |
+| no entitlements | a `.entitlements` file anywhere, or `CODE_SIGN_ENTITLEMENTS` in the project, an `.xcconfig` or a workflow |
 | private files | anything under `store/` tracked or about to be, `store/` not in `.gitignore`, a key or profile file |
 
 A new framework in the app means adding it to `APP_IMPORTS`. That edit is to `tools/check.py`, so it is a sensitive diff and the reviewer reads it. Networking, analytics and third-party modules never go on the list.
 
-The workflow rules read YAML line by line. Write workflows in plain block style: one key per line, no flow mappings (`{a: b}`), no quoted keys, comments on their own lines.
+The app has no entitlements, and the rule refuses any. An entitlement can switch on what no import shows: SwiftData starts syncing to iCloud as soon as the app has an iCloud container. Lifting the rule (for iCloud, HealthKit, or any capability) is the owner's decision before any code, like every change to the privacy rules.
+
+The judge rule narrows how a workflow edit can switch the check off; it does not make the check tamper-proof. It compares text, so a harmless rewording of the check step, the guard or the `Select Xcode` script of `ios.yml` goes red too: change the constant in `tools/check.py` in the same PR (for the script, the new SHA-256 is that of its non-blank lines, each stripped, joined by newlines; `script_hash` computes it). An edit to `tools/check.py` itself can still remove a rule or a mutant, and nothing sets a floor under the counts in the last line. Both stay visible in two places: the diff, which is sensitive and read by the reviewer, and the last line, whose counts only go down when something was removed.
+
+The workflow rules read YAML line by line. Write workflows in plain block style: one key per line, no flow mappings (`{a: b}`), no quoted keys. A comment goes on its own line; the one trailing comment is the required `# vX.Y.Z` after a pinned `uses:`. A comment cannot contain `${{`, the word `secrets`, `continue-on-error` or `UIBackgroundModes`: a line that starts with `#` is content when it sits inside a block scalar, so the rules read those lines like any other.
 
 ## `pr-check.yml`: every PR and every push to main
 
@@ -55,23 +62,37 @@ No secrets, read-only token, plain `pull_request`.
 |---|---|---|
 | `check` | `ubuntu-24.04` | `python3 tools/check.py` with `CHECK_REQUIRE_SWIFT=1`. The image ships a Swift 6 toolchain with Swift Testing, so nothing is installed. |
 | `changes` | `ubuntu-24.04` | Lists the changed files. Output `app` is true when one is under `App/`, `Core/` or `.github/workflows/`, and also when the range cannot be read. |
-| `app` | `xcode-27` (Mac) | Only when `changes` says so. Selects the pinned Xcode, picks the newest plain iPhone simulator, `xcodebuild build-for-testing`, then `test-without-building` (unit tests and UI tests). Then it counts: at least two tests passed, none failed, at least one screenshot exported. |
+| `app` | `xcode-27` (Mac) | Only when `changes` says so. Selects the pinned Xcode, picks the newest plain iPhone simulator and starts it, `xcodebuild build-for-testing`, waits until the Simulator has booted, then `test-without-building` (unit tests and UI tests; a failed run is repeated once, see below). Then it counts: at least two tests passed, none failed, at least one screenshot exported. |
 
 The `app` job shows as skipped on a PR that does not touch those paths; that is a pass.
 
-Artifact `app-test-results`, uploaded after a failed test run too: `screenshots/` (PNG files the UI tests attached, with a `manifest.json` naming them), `Roundsmith.xcresult`, `summary.json` (counts and the failures, readable without a Mac). Get it with `gh run download <run id> -n app-test-results -D <a folder under store/>`.
+Artifact `app-test-results`, uploaded after a failed test run too: `screenshots/` (PNG files the UI tests attached, with a `manifest.json` naming them), `Roundsmith.xcresult`, `summary.json` (counts and the failures, readable without a Mac). After a repeated test run it also holds `first-attempt.xcresult` and `first-attempt-summary.json`; everything else is from the second attempt. Get it with `gh run download <run id> -n app-test-results -D <a folder under store/>`.
 
 Simulator builds need no certificate: no team is set and Xcode gives them a local ad-hoc signature.
 
 Concurrency: one group per PR, and a new push cancels that PR's older run. Runs on main each have their own group and are never cancelled. The group is not `ios-mac`.
+
+### The Simulator, and the one repeat
+
+A cold Simulator has failed tests that were fine: on PR #2 it took 5.5 minutes to boot inside the test step, the UI test then failed with `Application 'com.roundsmith.app' does not have a process ID`, and the same commit passed on a re-run. Two things answer that:
+
+- The Simulator is started before the build and the job waits for `xcrun simctl bootstatus` (10 minute limit) before any test runs.
+- A failed test run is repeated once, after the Simulator is shut down and booted again. Both attempts run every test, so a broken test fails twice and the job fails. The test step has a 40 minute limit and the job 60.
+
+A pass on the second attempt is marked: the run has two warnings, and the last line reads `App tests PASS: … on the second attempt`. Read `first-attempt-summary.json` then. A test that fails on some runs and passes on others is a bug to find, not a flake to accept, unless the first attempt shows the Simulator never answered.
+
+### When the Mac job never starts
+
+The `app` job has twice ended as `cancelled` after about 15 minutes with no step run: no Mac runner picked it up. Nothing in the repo causes or fixes that. `gh run view <run id>` shows the job cancelled with no steps. Start it again with `gh run rerun <run id> --failed`, which re-runs the cancelled job and keeps the green ones; the head sha stays the same, so a review verdict still holds.
 
 ### Reading a failed Mac run
 
 1. `gh pr checks <n>` gives the run; `gh run view <run id> --log-failed` prints the failed step only.
 2. The step name says what kind of failure it is:
    - **Select Xcode**: the image no longer has the pinned Xcode (see the pin below).
+   - **Start the simulator** / **Wait for the simulator**: the Simulator did not boot. Re-run the job.
    - **Build for testing**: a compile or project error. Search the log for `error:`; the end of the log lists `The following build commands failed`. Fix every error in one push.
-   - **Unit and UI tests**: a test failed. The log names it (`Test case … failed`, or `✘ Test …` for Swift Testing). Download the artifact for the result bundle; a UI failure has a screenshot in it.
+   - **Unit and UI tests**: a test failed on both attempts. The log names it (`Test case … failed`, or `✘ Test …` for Swift Testing). Download the artifact for the result bundle; a UI failure has a screenshot in it.
    - **Count tests and screenshots**: the tests passed but fewer than two ran, or the UI test attached no screenshot.
 
 ## `ios.yml`: sign and upload to TestFlight
@@ -90,7 +111,7 @@ The first step refuses any ref but `main`, so a release is always built from rev
 
 It runs in the concurrency group `ios-mac` with `cancel-in-progress: false`. GitHub keeps one pending run per group, so start release builds one at a time: a third run started while one is building and one is waiting cancels the waiting one.
 
-Before the first run the owner adds the four secrets and creates the app record for `com.roundsmith.app` in App Store Connect. Until then the workflow has never run; it was reviewed by reading.
+The four secrets and the app record for `com.roundsmith.app` in App Store Connect exist, and the workflow has uploaded its first build: run 49885521341, version 0.1.0, build 11.
 
 ### Build numbers
 
@@ -116,7 +137,7 @@ Hand-written and committed; no generator. Three targets: `Roundsmith` (the app),
 
 - **Adding a file needs no project edit.** The three folders `App/Roundsmith/`, `App/RoundsmithTests/` and `App/RoundsmithUITests/` are file-system synchronized groups: every file in a folder belongs to that folder's target. Put a Swift file, an asset or a resource in the folder and it is built.
 - `Core/` is a local package reference (`../Core`), product `WorkoutCore`, linked into the app only. Unit tests reach app code with `@testable import Roundsmith`.
-- There is no `Info.plist` file. Its keys are `INFOPLIST_KEY_…` build settings in the project (display name, launch screen, orientations, `ITSAppUsesNonExemptEncryption = NO`). A key with no such setting (a background mode array, for one) needs an `Info.plist` file added to the app target's settings.
+- There is no `Info.plist` file. Its keys are `INFOPLIST_KEY_…` build settings in the project (display name, launch screen, orientations, `ITSAppUsesNonExemptEncryption = NO`). A key with no such setting needs a `.plist` file under `App/`, named by `INFOPLIST_FILE` in the app target's settings; with `GENERATE_INFOPLIST_FILE` kept on it can be a partial one that holds only those keys. The `audio` background mode may be declared either way (`INFOPLIST_KEY_UIBackgroundModes = audio;` or a `UIBackgroundModes` array in that file); `tools/check.py` reads both and refuses any other mode.
 - Swift 6 language mode everywhere. The app target also sets `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` and `SWIFT_APPROACHABLE_CONCURRENCY = YES` (what Xcode sets for a new app): app code is main-actor isolated unless it says otherwise. The test targets do not set them, so a unit test of app code is marked `@MainActor`.
 - UI tests are XCTest classes with `@MainActor` test methods; Swift Testing cannot drive UI tests on the pinned Xcode. A UI test attaches screenshots with `XCTAttachment(screenshot:)` and `lifetime = .keepAlways`; those are what the artifact carries.
 - The app icon (`Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`) is the owner-approved "hammer hand": a blacksmith hammer as the hand of a timer ring, ember on cream. `python tools/make_icon.py <out.png>` redraws it (needs Pillow; run by hand, not in CI). A change to it is the owner's brand decision.
