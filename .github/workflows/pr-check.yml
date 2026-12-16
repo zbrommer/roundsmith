@@ -76,8 +76,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
-    # Room for the worst case seen so far twice over: a cold Simulator made one test run take 14 minutes.
-    timeout-minutes: 45
+    # Room for the slowest path: the build, a 10 minute wait for the Simulator, and the test step's 40.
+    timeout-minutes: 60
     env:
       XCODE: "27.2"
       XCODE_BUILD: "27B52"
@@ -122,7 +122,7 @@ jobs:
       # Start the Simulator now, so it boots while the app builds. A cold Simulator once took 5.5 minutes
       # to come up inside the test step, and the UI test then failed to launch the app.
       - name: Start the simulator
-        run: xcrun simctl boot "$DEV"
+        run: xcrun simctl boot "$DEV" || echo "::notice::simctl boot did not start the Simulator (already booted?); the wait step below boots it"
       # Simulator builds need no certificate: Xcode gives them a local ad-hoc signature, and no team is set.
       - name: Build for testing
         run: |
@@ -138,7 +138,10 @@ jobs:
       # broken fails twice and the step fails. A pass on the second attempt is not silent: this step and
       # the count step each leave a warning, and the first attempt's result bundle and summary stay in
       # the artifact (first-attempt.xcresult, first-attempt-summary.json).
+      # The limit covers two test runs at the slowest seen so far (14 minutes, with a Simulator that did not
+      # answer) and the restart between them, so a Simulator that hangs cannot hold the Mac for the whole job.
       - name: Unit and UI tests
+        timeout-minutes: 40
         run: |
           set -euo pipefail
           mkdir -p "$OUT"

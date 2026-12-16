@@ -14,7 +14,7 @@ The last line says what happened:
 
 | Last line | Meaning |
 |---|---|
-| `check.py: PASS: 21 repo rules passed, 129 mutants caught, 5 allowed variants passed, 66 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
+| `check.py: PASS: 21 repo rules passed, 142 mutants caught, 6 allowed variants passed, 66 Swift tests passed` | a full run (the counts grow with the rules and the tests) |
 | `check.py: PARTIAL: … Swift tests NOT run` (after `NOT a full run: Swift tests skipped`) | no `swift` here (the owner's PC); rules only, exit 0 |
 | `check.py: FAILED: …` | exit 1; the `FAIL:` lines above say why |
 
@@ -27,13 +27,13 @@ The last line says what happened:
 | both workflows exist | `pr-check.yml` or `ios.yml` missing |
 | actions pinned | a `uses:` that is not `owner/repo@<40-hex SHA> # vX.Y.Z`, or is written in another shape (flow mapping, quoted key) |
 | top-level permissions | anything but `permissions:` / `contents: read` at the top of a workflow |
-| no `${{ }}` inside `run:` | an expression in a script; outside scripts, an expression anywhere but an `if:` or a key directly under `env:`, `outputs:` or `concurrency:`. Every line is read, a line that starts with `#` too |
+| no `${{ }}` inside `run:` | an expression in a script; outside scripts, an expression anywhere but an `if:` or a key directly under `env:`, `outputs:` or `concurrency:`; an expression anywhere inside a block scalar that is not a `run:` script, whatever its line looks like. Every line is read, a line that starts with `#` too |
 | timeouts | a job without `timeout-minutes: <number>` |
 | secrets | the word `secrets` on any line outside `ios.yml`, a line that starts with `#` too; in `ios.yml`, a secret that is not a signing secret, or is anywhere but the `env:` of a single `run:` step (not a job's `env:`, not a step that `uses:` an action, not a comment); `pull_request_target` anywhere |
 | triggers | `pr-check.yml` not on exactly `pull_request` + `push`; `ios.yml` not on exactly `workflow_dispatch`; a `write` permission outside `ios.yml` |
 | concurrency | `ios.yml` not in group `ios-mac` with `cancel-in-progress: false`; another workflow naming `ios-mac`; `pr-check.yml` without a group |
 | Xcode pin | `XCODE` / `XCODE_BUILD` missing, or different between the two workflows; no `xcode-select` of the pin |
-| the judge | `continue-on-error` or `defaults:` on any line of any workflow; a top-level key other than `name`, `on`, `permissions`, `concurrency`, `jobs`; a workflow without exactly one check step (`run: python3 tools/check.py`, `env:` with only `CHECK_REQUIRE_SWIFT: "1"`, no key but `name:` beside them); in `pr-check.yml`, a `check` job with any key but `runs-on`, `timeout-minutes`, `steps`, or with a step that is not the check step, the checkout (`with:` only `persist-credentials: false`) or the version prints; in `ios.yml`, a job whose first step is not the main-only guard, character for character |
+| the judge | `continue-on-error` or `defaults:` on any line of any workflow; a top-level key other than `name`, `on`, `permissions`, `concurrency`, `jobs`; in `pr-check.yml`, an `on:` block that is not exactly `pull_request` and `push`, each with `branches: [main]` (no path filter); a `check` job without the check step (`run: python3 tools/check.py`, `env:` with only `CHECK_REQUIRE_SWIFT: "1"`, no key but `name:` beside them), with any key but `runs-on`, `timeout-minutes`, `steps`, or with a step that is not the check step, the checkout (`with:` only `persist-credentials: false`) or the version prints; in `ios.yml`, a job with a key other than `runs-on`, `timeout-minutes`, `env`, `steps` or an `env:` variable other than `XCODE`, `XCODE_BUILD`, or whose first four steps are not: the main-only guard (character for character), the checkout, the Xcode selection (its script matches `IOS_SELECT_XCODE_SHA256`) and the check step |
 | Core imports | a `Core/Sources` file importing anything but Foundation; a Core test importing more than Foundation, Testing, XCTest, WorkoutCore |
 | App imports | an `App/` Swift file importing a module that is not in `APP_IMPORTS` |
 | no networking API | `URLSession`, `URLRequest`, `NWConnection`, `WKWebView`, `AsyncImage`, `CFSocket…`, `CFStream…` and the like in `App/` or `Core/`, and any web address (`https://`, `http://`, `ws://`) outside a `//` comment, since `Data(contentsOf:)` fetches whatever URL it is given |
@@ -42,7 +42,7 @@ The last line says what happened:
 | no remote package | a remote package in the Xcode project, a `.package(` in a `Package.swift`, a tracked `Package.resolved`, Podfile or Cartfile |
 | privacy manifest | `App/Roundsmith/PrivacyInfo.xcprivacy` missing or unreadable, tracking on, a tracking domain, a collected data type |
 | project identity | a device family other than iPhone, no target with bundle ID `com.roundsmith.app`, an iOS minimum other than 18.0, a Swift version other than 6.0 |
-| background modes | any background mode but `audio`, as an `INFOPLIST_KEY_UIBackgroundModes` build setting or in any `.plist` under `App/` (a partial plist such as `App/Roundsmith-Info.plist`, beside the synchronized folder, is read like one inside it); the key written anywhere the rule does not read (two settings on one line, an `.xcconfig`, an `xcodebuild` command line in a workflow, nested in a property list); an `INFOPLIST_FILE` that is not a tracked `.plist` under `App/`. No mode at all passes, and so does exactly `audio` in either form |
+| background modes | any background mode but `audio`, as an `INFOPLIST_KEY_UIBackgroundModes` build setting or in any `.plist` under `App/` (a partial plist such as `App/Roundsmith-Info.plist`, beside the synchronized folder, is read like one inside it); the key written anywhere the rule does not read (two settings on one line, an `.xcconfig`, an `xcodebuild` command line in a workflow, nested in a property list); an `INFOPLIST_FILE` that is not a tracked `.plist` under `App/`, or that is set in an `.xcconfig` or a workflow. No mode at all passes, and so does exactly `audio` in either form |
 | no entitlements | a `.entitlements` file anywhere, or `CODE_SIGN_ENTITLEMENTS` in the project, an `.xcconfig` or a workflow |
 | private files | anything under `store/` tracked or about to be, `store/` not in `.gitignore`, a key or profile file |
 
@@ -50,7 +50,7 @@ A new framework in the app means adding it to `APP_IMPORTS`. That edit is to `to
 
 The app has no entitlements, and the rule refuses any. An entitlement can switch on what no import shows: SwiftData starts syncing to iCloud as soon as the app has an iCloud container. Lifting the rule (for iCloud, HealthKit, or any capability) is the owner's decision before any code, like every change to the privacy rules.
 
-The judge rule narrows how a workflow edit can switch the check off; it does not make the check tamper-proof. An edit to `tools/check.py` itself can still remove a rule or a mutant, and nothing sets a floor under the counts in the last line. Both stay visible in two places: the diff, which is sensitive and read by the reviewer, and the last line, whose counts only go down when something was removed.
+The judge rule narrows how a workflow edit can switch the check off; it does not make the check tamper-proof. It compares text, so a harmless rewording of the check step, the guard or the `Select Xcode` script of `ios.yml` goes red too: change the constant in `tools/check.py` in the same PR (for the script, the new SHA-256 is that of its non-blank lines, each stripped, joined by newlines; `script_hash` computes it). An edit to `tools/check.py` itself can still remove a rule or a mutant, and nothing sets a floor under the counts in the last line. Both stay visible in two places: the diff, which is sensitive and read by the reviewer, and the last line, whose counts only go down when something was removed.
 
 The workflow rules read YAML line by line. Write workflows in plain block style: one key per line, no flow mappings (`{a: b}`), no quoted keys. A comment goes on its own line; the one trailing comment is the required `# vX.Y.Z` after a pinned `uses:`. A comment cannot contain `${{`, the word `secrets`, `continue-on-error` or `UIBackgroundModes`: a line that starts with `#` is content when it sits inside a block scalar, so the rules read those lines like any other.
 
@@ -77,7 +77,7 @@ Concurrency: one group per PR, and a new push cancels that PR's older run. Runs 
 A cold Simulator has failed tests that were fine: on PR #2 it took 5.5 minutes to boot inside the test step, the UI test then failed with `Application 'com.roundsmith.app' does not have a process ID`, and the same commit passed on a re-run. Two things answer that:
 
 - The Simulator is started before the build and the job waits for `xcrun simctl bootstatus` (10 minute limit) before any test runs.
-- A failed test run is repeated once, after the Simulator is shut down and booted again. Both attempts run every test, so a broken test fails twice and the job fails.
+- A failed test run is repeated once, after the Simulator is shut down and booted again. Both attempts run every test, so a broken test fails twice and the job fails. The test step has a 40 minute limit and the job 60.
 
 A pass on the second attempt is marked: the run has two warnings, and the last line reads `App tests PASS: … on the second attempt`. Read `first-attempt-summary.json` then. A test that fails on some runs and passes on others is a bug to find, not a flake to accept, unless the first attempt shows the Simulator never answered.
 
