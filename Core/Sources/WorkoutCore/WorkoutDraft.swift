@@ -118,14 +118,64 @@ public struct WorkoutDraft: Sendable, Hashable {
         items[index].block = block
     }
 
-    /// Takes the block with this id out. Nothing happens for an unknown id.
-    public mutating func delete(_ id: UUID) {
-        items.removeAll { $0.id == id }
+    /// Takes the block with this id out and returns what was taken, so it can be put back. Nothing
+    /// happens for an unknown id.
+    @discardableResult
+    public mutating func delete(_ id: UUID) -> Removal? {
+        guard let index = index(of: id) else { return nil }
+        return delete(atOffsets: IndexSet(integer: index))
     }
 
-    /// Takes the blocks at these places out. Places outside the list are ignored.
-    public mutating func delete(atOffsets offsets: IndexSet) {
+    /// Takes the blocks at these places out and returns what was taken, or nil when nothing was. Places
+    /// outside the list are ignored.
+    @discardableResult
+    public mutating func delete(atOffsets offsets: IndexSet) -> Removal? {
+        let taken = items.enumerated().filter { offsets.contains($0.offset) }
+        guard !taken.isEmpty else { return nil }
         items = items.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
+        return Removal(entries: taken.map { Removal.Entry(index: $0.offset, item: $0.element) }, itemsAfter: items)
+    }
+
+    /// Blocks that were deleted, with the place each had, and the list as the delete left it.
+    public struct Removal: Sendable, Hashable {
+        public struct Entry: Sendable, Hashable {
+            public let index: Int
+            public let item: Item
+        }
+
+        /// In the order the blocks had in the list.
+        public let entries: [Entry]
+        public let itemsAfter: [Item]
+
+        /// "Deleted “Chair squat”", "Deleted repeat block" or "Deleted 2 steps".
+        public var summary: String {
+            guard entries.count == 1, let only = entries.first else {
+                return "Deleted \(entries.count) steps"
+            }
+            switch only.item.block {
+            case .step(let step):
+                return "Deleted “\(step.name.trimmedName)”"
+            case .repeating:
+                return "Deleted repeat block"
+            }
+        }
+    }
+
+    /// True while the list is exactly as `removal` left it, which is when undoing it puts every block
+    /// back where it was.
+    public func canRestore(_ removal: Removal) -> Bool {
+        items == removal.itemsAfter
+    }
+
+    /// Puts deleted blocks back where they were, with the identities they had. Does nothing, and returns
+    /// false, when the list has changed since the delete.
+    @discardableResult
+    public mutating func restore(_ removal: Removal) -> Bool {
+        guard canRestore(removal) else { return false }
+        for entry in removal.entries {
+            items.insert(entry.item, at: min(max(entry.index, 0), items.count))
+        }
+        return true
     }
 
     /// Adds a copy of the block directly below it and returns the copy's id, or nil for an unknown id.
