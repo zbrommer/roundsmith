@@ -32,6 +32,8 @@ final class PlayerViewModel {
     /// How often a late voice waits for a quiet moment before it is brought in regardless, so a workout
     /// of very short steps still gets its voice.
     static let quietWaits = 3
+    /// A wait shorter than this is not worth a sleep: the moment is quiet enough.
+    static let quietSlack: TimeInterval = 0.05
     static let soundOffLine = "Sound is off in Settings"
     static let voiceUnavailableLine = "Voice unavailable: beeps mark each step"
     static let voiceMissingLine = "Your chosen voice is not on this phone. Using the phone's voice."
@@ -56,7 +58,7 @@ final class PlayerViewModel {
     @ObservationIgnored private var cueOwed = false
     @ObservationIgnored private var sceneActive = true
     /// How a late voice waits. The app passes a real sleep; tests pass one they wake themselves.
-    @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
+    @ObservationIgnored private let sleep: @MainActor @Sendable (TimeInterval) async throws -> Void
     /// The wait of a voice that arrived after Start, for a quiet moment. Set by `rescheduleWhenQuiet`;
     /// cancelled by pause, an interruption, the finish, leaving and by every reschedule (which brings
     /// the voice in itself).
@@ -88,7 +90,7 @@ final class PlayerViewModel {
         haptics: any HapticPlaying,
         screen: any ScreenAwakeControlling,
         settings: CueSettings = CueSettings(),
-        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+        sleep: @escaping @MainActor @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
         let engine = WorkoutEngine(workout: workout, clock: clock)
         self.engine = engine
@@ -294,7 +296,7 @@ final class PlayerViewModel {
             wait = CuePlan.waitForQuiet(elapsed: length - current.stepRemaining, remaining: current.stepRemaining,
                                         startGuard: min(Self.quietStartGuard, length))
         }
-        guard wait > 0, waitsLeft > 0 else {
+        guard wait > Self.quietSlack, waitsLeft > 0 else {
             reschedule()
             return
         }

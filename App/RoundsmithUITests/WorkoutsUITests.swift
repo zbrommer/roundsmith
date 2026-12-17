@@ -83,6 +83,18 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         input(app, "quick.exercise.0").tap()
         app.typeText("Plank")
         XCTAssertTrue(wait(for: issue, toMatch: "exists == false"), "the problem stayed after it was fixed")
+
+        // Something is typed now, so Cancel asks first, and "Keep editing" keeps the form as it was.
+        app.buttons["quick.cancel"].tap()
+        let discard = app.buttons["Discard changes"]
+        let keep = app.buttons["Keep editing"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "Cancel threw a typed exercise away without asking")
+        XCTAssertTrue(keep.exists, "the question shows no way to keep editing")
+        shoot(app, "50-quick-discard")
+        keep.tap()
+        XCTAssertTrue(wait(for: discard, toMatch: "exists == false"), "the question did not close")
+        XCTAssertEqual(input(app, "quick.exercise.0").value as? String, "Plank", "Keep editing lost what was typed")
+
         save.tap()
         XCTAssertTrue(app.buttons["workout.My workout"].waitForExistence(timeout: 10), "Save did not add the workout")
         XCTAssertFalse(app.buttons["player.start"].exists, "Save alone started the player")
