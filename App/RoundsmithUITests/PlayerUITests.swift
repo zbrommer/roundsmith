@@ -112,7 +112,8 @@ final class PlayerUITests: XCTestCase {
         XCTAssertEqual(app.switches["settings.haptics"].value as? String, "1")
         XCTAssertTrue(app.buttons["settings.voice.automatic"].exists, "Settings offers no automatic voice")
         XCTAssertTrue(app.buttons["settings.playSample"].exists, "Settings offers no sample of the voice")
-        XCTAssertTrue(app.staticTexts["Changes apply to the next workout you start."].exists, "Settings does not say when a change applies")
+        let applies = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Changes apply to the next workout you start.")).firstMatch
+        XCTAssertTrue(applies.exists, "Settings does not say when a change applies")
         shoot(app, "45-settings")
         app.buttons["settings.done"].tap()
         XCTAssertTrue(wait(for: voiceSwitch, toMatch: "exists == false"), "Done did not close Settings")
@@ -208,7 +209,7 @@ final class PlayerUITests: XCTestCase {
         app.buttons["list.settings"].tap()
         flip(app.switches["settings.voice"], to: "0")
         flip(app.switches["settings.beeps"], to: "0")
-        let note = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "nothing can cue you while the screen is locked")).firstMatch
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "nothing can cue you while the screen is locked")).firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 5), "Settings does not say what a silent workout means")
         shoot(app, "46-settings-silent-large-text")
         app.buttons["settings.done"].tap()
