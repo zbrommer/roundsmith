@@ -23,111 +23,58 @@ extension ValidationIssue {
     public var message: String { problem.message }
 }
 
-/// The quick generate form as the user typed it: text in, a workout and its problems out.
+/// The quick generate form as the user filled it in: a workout and its problems out.
 ///
-/// Number fields hold text, because that is what a text field gives. `QuickForm.digits` keeps a field to
-/// the digits 0 to 9 (digits of other scripts are rewritten as those); an empty field counts as 0. A time is a minutes field and a seconds field added together, so 90
-/// in the seconds field is a minute and a half, and 1 and 30 is the same.
+/// The exercises are rows (`ExerciseList`). Times are whole seconds, set with wheels (`TimeWheel`), and
+/// 0 means none for the rest, the warm-up and the cool-down. Rounds are a number, or `nil` for one round
+/// per exercise (`RoundsWheel`).
 public struct QuickForm: Sendable, Hashable {
-    /// The largest number a field counts as. Far above anything validation accepts, and small enough that
-    /// minutes times 60 cannot overflow.
-    public static let fieldLimit = 1_000_000
-
     public var name: String
-    /// One exercise per line.
-    public var exercisesText: String
-    public var workMinutes: String
-    public var workSeconds: String
-    public var restMinutes: String
-    public var restSeconds: String
-    /// Empty means one round per exercise.
-    public var rounds: String
-    /// Empty or 0 means no warm-up.
-    public var warmUpMinutes: String
-    /// Empty or 0 means no cool-down.
-    public var coolDownMinutes: String
+    public var exercises: ExerciseList
+    public var workSeconds: Int
+    /// 0 means no rest between rounds.
+    public var restSeconds: Int
+    /// `nil` means one round per exercise.
+    public var rounds: Int?
+    /// 0 means no warm-up.
+    public var warmUpSeconds: Int
+    /// 0 means no cool-down.
+    public var coolDownSeconds: Int
 
     public init(
         name: String = "My workout",
-        exercisesText: String = "",
-        workMinutes: String = "",
-        workSeconds: String = "30",
-        restMinutes: String = "",
-        restSeconds: String = "30",
-        rounds: String = "",
-        warmUpMinutes: String = "",
-        coolDownMinutes: String = ""
+        exercises: [String] = [],
+        workSeconds: Int = 30,
+        restSeconds: Int = 30,
+        rounds: Int? = nil,
+        warmUpSeconds: Int = 0,
+        coolDownSeconds: Int = 0
     ) {
         self.name = name
-        self.exercisesText = exercisesText
-        self.workMinutes = workMinutes
+        self.exercises = ExerciseList(exercises)
         self.workSeconds = workSeconds
-        self.restMinutes = restMinutes
         self.restSeconds = restSeconds
         self.rounds = rounds
-        self.warmUpMinutes = warmUpMinutes
-        self.coolDownMinutes = coolDownMinutes
+        self.warmUpSeconds = warmUpSeconds
+        self.coolDownSeconds = coolDownSeconds
     }
 
-    /// The digits in `text`, written 0 to 9, with everything else removed. A decimal digit of any script
-    /// (a number pad can give Arabic-Indic or Devanagari digits) becomes its 0 to 9 form.
-    public static func digits(_ text: String) -> String {
-        var kept = ""
-        for scalar in text.unicodeScalars where scalar.properties.numericType == .decimal {
-            if let value = scalar.properties.numericValue, value >= 0, value <= 9 {
-                kept += String(Int(value))
-            }
-        }
-        return kept
-    }
-
-    /// The number a field stands for: its digits, 0 when there are none, at most `fieldLimit`.
-    public static func number(_ text: String) -> Int {
-        let kept = digits(text)
-        guard !kept.isEmpty else { return 0 }
-        guard kept.count <= 9, let value = Int(kept) else { return fieldLimit }
-        return min(value, fieldLimit)
-    }
-
-    /// Minutes and seconds fields as seconds.
-    public static func seconds(minutes: String, seconds: String) -> Int {
-        number(minutes) * 60 + number(seconds)
-    }
-
-    /// The exercise names: one per line, trimmed, blank lines left out.
-    public var exercises: [String] {
-        exercisesText
-            .components(separatedBy: .newlines)
-            .map { $0.trimmedName }
-            .filter { !$0.isEmpty }
-    }
-
-    public var totalWorkSeconds: Int {
-        Self.seconds(minutes: workMinutes, seconds: workSeconds)
-    }
-
-    public var totalRestSeconds: Int {
-        Self.seconds(minutes: restMinutes, seconds: restSeconds)
-    }
-
-    /// The rounds typed, or one per exercise (at least 1) while the field is empty.
+    /// The rounds set, or one per exercise (at least 1) while none are set.
     public var roundCount: Int {
-        Self.digits(rounds).isEmpty ? max(exercises.count, 1) : Self.number(rounds)
+        rounds ?? max(exercises.names.count, 1)
     }
 
     /// The workout the form describes: an optional warm-up step, one repeat block, an optional cool-down
     /// step. It is not checked here; `issues` says what is wrong with it.
     public var workout: Workout {
-        let warmUp = Self.number(warmUpMinutes)
-        let coolDown = Self.number(coolDownMinutes)
-        return Workout.quick(
+        Workout.quick(
             name: name.trimmedName,
-            exercises: exercises,
-            workSeconds: totalWorkSeconds,
-            restSeconds: totalRestSeconds,
+            exercises: exercises.names,
+            workSeconds: workSeconds,
+            restSeconds: restSeconds,
             rounds: roundCount,
-            warmUp: warmUp > 0 ? [WorkoutStep(name: StepKind.warmUp.defaultName, seconds: warmUp * 60, kind: .warmUp)] : [],
-            coolDown: coolDown > 0 ? [WorkoutStep(name: StepKind.coolDown.defaultName, seconds: coolDown * 60, kind: .coolDown)] : []
+            warmUp: warmUpSeconds > 0 ? [WorkoutStep(name: StepKind.warmUp.defaultName, seconds: warmUpSeconds, kind: .warmUp)] : [],
+            coolDown: coolDownSeconds > 0 ? [WorkoutStep(name: StepKind.coolDown.defaultName, seconds: coolDownSeconds, kind: .coolDown)] : []
         )
     }
 

@@ -1,28 +1,23 @@
 import SwiftUI
 import WorkoutCore
 
-/// The bar pinned to the bottom of an editor: what the block is now, what is wrong with it (after a
-/// refused save), and the button that closes the keyboard.
+/// The bar pinned to the bottom of an editor: what the block is now and what is wrong with it (after a
+/// refused save).
 private struct EditorBar: View {
     let summary: String
     let messages: [String]
-    let hasKeyboard: Bool
-    let closeKeyboard: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(summary)
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .accessibilityIdentifier("editor.summary")
-                Spacer(minLength: 8)
-                KeyboardDoneButton(isShown: hasKeyboard, close: closeKeyboard)
-            }
+            Text(summary)
+                .font(.subheadline)
+                .monospacedDigit()
+                .accessibilityIdentifier("editor.summary")
             ForEach(messages, id: \.self) { message in
                 IssueLabel(message: message, id: "editor.issue")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .background(.bar)
     }
@@ -35,10 +30,11 @@ struct StepEditorView: View {
     let id: UUID
 
     @State private var form: StepForm
+    @State private var openWheel: String?
     @FocusState private var focus: Field?
 
     nonisolated enum Field: Hashable {
-        case name, minutes, seconds, tip
+        case name, tip
     }
 
     init(model: BuilderViewModel, id: UUID, step: WorkoutStep) {
@@ -48,9 +44,10 @@ struct StepEditorView: View {
     }
 
     var body: some View {
-        Form {
+        WheelForm(open: openWheel) {
             Section {
                 TextField(form.kind.defaultName, text: $form.name)
+                    .submitLabel(.done)
                     .focused($focus, equals: .name)
                     .accessibilityLabel("Step name")
                     .accessibilityIdentifier("step.name")
@@ -69,13 +66,13 @@ struct StepEditorView: View {
                 .accessibilityIdentifier("step.kind")
             }
             Section {
-                TimeRow(title: "Time", minutes: $form.time.minutes, seconds: $form.time.seconds,
-                        minutesField: Field.minutes, secondsField: Field.seconds, focus: $focus, id: "step")
+                TimeRow(title: "Time", seconds: $form.seconds, id: "step.time", open: $openWheel)
             } footer: {
-                Text("Minutes and seconds are added: 90 seconds is a minute and a half.")
+                Text("Tap the row to set the time with the wheels.")
             }
             Section {
                 TextField("Optional", text: $form.tip)
+                    .submitLabel(.done)
                     .focused($focus, equals: .tip)
                     .accessibilityLabel("Tip")
                     .accessibilityIdentifier("step.tip")
@@ -85,15 +82,24 @@ struct StepEditorView: View {
                 Text("A short reminder shown on screen while the step runs.")
             }
         }
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Step")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            EditorBar(summary: summary, messages: model.messages(for: id), hasKeyboard: focus != nil) {
-                focus = nil
-            }
+            EditorBar(summary: summary, messages: model.messages(for: id))
         }
         .onChange(of: form) { _, changed in
             model.update(id, to: .step(changed.step))
+        }
+        .onChange(of: focus) { _, field in
+            if field != nil {
+                openWheel = nil
+            }
+        }
+        .onChange(of: openWheel) { _, wheel in
+            if wheel != nil {
+                focus = nil
+            }
         }
     }
 
@@ -111,11 +117,10 @@ struct RepeatEditorView: View {
     let id: UUID
 
     @State private var form: RepeatForm
-    @State private var editMode: EditMode = .inactive
+    @State private var openWheel: String?
     @FocusState private var focus: Field?
 
     nonisolated enum Field: Hashable {
-        case rounds, workMinutes, workSeconds, restMinutes, restSeconds
         case exercise(UUID)
     }
 
@@ -126,67 +131,44 @@ struct RepeatEditorView: View {
     }
 
     var body: some View {
-        Form {
+        WheelForm(open: openWheel) {
             Section {
-                NumberRow(title: "Rounds", text: $form.rounds, placeholder: String(max(form.names.count, 1)), unit: nil,
-                          field: Field.rounds, focus: $focus, id: "repeat.rounds")
-                TimeRow(title: "Work", minutes: $form.work.minutes, seconds: $form.work.seconds,
-                        minutesField: Field.workMinutes, secondsField: Field.workSeconds, focus: $focus, id: "repeat.work")
-                TimeRow(title: "Rest", minutes: $form.rest.minutes, seconds: $form.rest.seconds,
-                        minutesField: Field.restMinutes, secondsField: Field.restSeconds, focus: $focus, id: "repeat.rest")
+                RoundsRow(rounds: $form.rounds, exerciseCount: form.exercises.names.count, id: "repeat.rounds", open: $openWheel)
+                TimeRow(title: "Work", seconds: $form.workSeconds, id: "repeat.work", open: $openWheel)
+                TimeRow(title: "Rest", seconds: $form.restSeconds, id: "repeat.rest", zeroText: "No rest", open: $openWheel)
             } header: {
                 Text("Timing")
             } footer: {
-                Text("Rest 0 means no rest between rounds. Leave rounds empty for one round per exercise.")
+                Text("Tap a row to set it with the wheel.")
             }
             Section {
-                ForEach(Array(form.exercises.enumerated()), id: \.element.id) { index, exercise in
-                    TextField("Exercise \(index + 1)", text: name(of: exercise.id))
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .exercise(exercise.id))
-                        .accessibilityLabel("Exercise \(index + 1)")
-                        .accessibilityIdentifier("repeat.exercise.\(index)")
-                }
-                .onMove { offsets, target in
-                    form.moveExercises(fromOffsets: offsets, toOffset: target)
-                }
-                .onDelete { offsets in
-                    form.deleteExercises(atOffsets: offsets)
-                }
-                Button {
-                    addExercise()
-                } label: {
-                    Label("Add exercise", systemImage: "plus")
-                }
-                .accessibilityIdentifier("repeat.addExercise")
+                ExerciseRows(list: $form.exercises, focus: $focus, field: { Field.exercise($0) }, id: "repeat")
             } header: {
-                HStack {
-                    Text("Exercises")
-                    Spacer()
-                    if form.exercises.count > 1 || editMode.isEditing {
-                        Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
-                            withAnimation {
-                                editMode = editMode.isEditing ? .inactive : .active
-                            }
-                        }
-                        .font(.subheadline)
-                        .accessibilityIdentifier("repeat.reorder")
-                    }
-                }
+                Text("Exercises")
             } footer: {
-                Text("Round 1 uses the first exercise, round 2 the second; the list starts over when it runs out. One exercise means the same one every round.")
+                Text("Drag the handles to change the order. Round 1 uses the first exercise, round 2 the second; the list starts over when it runs out. One exercise means the same one every round.")
             }
         }
-        .environment(\.editMode, $editMode)
+        // Always in edit mode, which is what puts a drag handle on every exercise row.
+        .environment(\.editMode, .constant(.active))
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Repeat block")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            EditorBar(summary: summary, messages: model.messages(for: id), hasKeyboard: focus != nil) {
-                focus = nil
-            }
+            EditorBar(summary: summary, messages: model.messages(for: id))
         }
         .onChange(of: form) { _, changed in
             model.update(id, to: .repeating(changed.block))
+        }
+        .onChange(of: focus) { _, field in
+            if field != nil {
+                openWheel = nil
+            }
+        }
+        .onChange(of: openWheel) { _, wheel in
+            if wheel != nil {
+                focus = nil
+            }
         }
     }
 
@@ -194,25 +176,5 @@ struct RepeatEditorView: View {
     private var summary: String {
         let block = form.block
         return "\(BuilderViewModel.repeatLine(block)) · \(BuilderViewModel.total(of: .repeating(block)))"
-    }
-
-    /// The text of one exercise field, found by identity so it stays right when the fields move.
-    private func name(of exercise: UUID) -> Binding<String> {
-        Binding(
-            get: { form.exercises.first { $0.id == exercise }?.name ?? "" },
-            set: { typed in
-                if let index = form.exercises.firstIndex(where: { $0.id == exercise }) {
-                    form.exercises[index].name = typed
-                }
-            }
-        )
-    }
-
-    /// Adds an empty field and, once it is on screen, gives it the keyboard.
-    private func addExercise() {
-        let added = form.addExercise()
-        Task { @MainActor in
-            focus = .exercise(added)
-        }
     }
 }

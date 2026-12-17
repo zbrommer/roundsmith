@@ -192,7 +192,7 @@ struct QuickGenerateViewModelTests {
         #expect(try store.all().map(\.name) == ["Old"])
 
         // From then on the problems follow the form.
-        model.form.exercisesText = "Squat"
+        model.form.exercises = ExerciseList(["Squat"])
         #expect(model.messages.isEmpty)
         model.form.name = ""
         #expect(model.messages == ["Give the workout a name."])
@@ -200,14 +200,13 @@ struct QuickGenerateViewModelTests {
 
     @Test func aValidFormIsSavedAtTheTopAndReturned() throws {
         model.form.name = "Legs"
-        model.form.exercisesText = "Squat\nLunge\nBridge"
-        model.form.workSeconds = "40"
-        model.form.restSeconds = "20"
+        model.form.exercises = ExerciseList(["Squat", "Lunge", "Bridge"])
+        model.form.workSeconds = 40
+        model.form.restSeconds = 20
         let expected = Workout(name: "Legs", blocks: [
             .repeating(RepeatBlock(rounds: 3, workSeconds: 40, restSeconds: 20, exercises: ["Squat", "Lunge", "Bridge"])),
         ])
         #expect(model.summary == "3 rounds · 2:40 total")
-        #expect(model.roundsPlaceholder == "3")
 
         #expect(model.save() == expected)
         let all = try store.all()
@@ -224,12 +223,18 @@ struct QuickGenerateViewModelTests {
 
     @Test func theSummaryCountsOneRound() {
         #expect(model.summary == "1 round · 0:30 total")
-        #expect(model.roundsPlaceholder == "1")
+        // Rounds follow the exercises until a number is set; a warm-up and a cool-down count in the total.
+        model.form.exercises = ExerciseList(["Squat", "Lunge"])
+        #expect(model.summary == "2 rounds · 1:30 total")
+        model.form.rounds = 4
+        model.form.warmUpSeconds = 90
+        model.form.coolDownSeconds = 60
+        #expect(model.summary == "4 rounds · 6:00 total")
     }
 
     @Test func aStoreThatRefusesSaysWhyAndReturnsNothing() {
         let model = QuickGenerateViewModel(store: RefusingStore(rows: []))
-        model.form.exercisesText = "Squat"
+        model.form.exercises = ExerciseList(["Squat"])
         #expect(model.save() == nil)
         #expect(model.errorMessage == "Could not save: the disk is full")
         #expect(!model.showsIssues)

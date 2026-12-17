@@ -31,16 +31,6 @@ class RoundsmithUITestCase: XCTestCase {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    /// Taps a number field the way a finger does (one plain tap, wherever it lands), types, and closes the
-    /// keyboard. The field may already hold a number: the tap selects it, so what is typed replaces it.
-    @MainActor
-    func type(_ app: XCUIApplication, _ text: String, into field: XCUIElement) {
-        XCTAssertTrue(wait(for: field, toMatch: "isHittable == true"), "a field is not on screen: \(field)")
-        field.tap()
-        app.typeText(text)
-        closeKeyboard(app)
-    }
-
     /// Puts the caret at the end of a left-aligned text field (a tap in the empty space on its right),
     /// types, and closes the keyboard.
     @MainActor
@@ -51,41 +41,91 @@ class RoundsmithUITestCase: XCTestCase {
         closeKeyboard(app)
     }
 
-    /// The Done button of the pinned bar. It is always in the bar; it is switched on only while a field
-    /// has the keyboard.
-    static let doneIsOn = "exists == true AND isEnabled == true"
-    static let doneIsOff = "exists == false OR isEnabled == false"
-
-    /// Presses the Done button in the bar above the keyboard, once, so the keyboard does not cover the
-    /// next field. When that does not close the keyboard, the failure comes with a screenshot and with
-    /// what the Done button and the element holding the keyboard looked like, so the cause can be read
-    /// from the result without running it again.
+    /// Closes the keyboard the way a person does: Return. That closes it from a one-line field and from
+    /// the empty last exercise row. When the keyboard stays, the failure comes with a screenshot and
+    /// with what holds the keyboard, so the cause can be read from the result without running it again.
     @MainActor
     func closeKeyboard(_ app: XCUIApplication) {
-        let done = app.buttons["keyboard.done"]
-        XCTAssertTrue(wait(for: done, toMatch: Self.doneIsOn, timeout: 5), "the bar has no Done button that is switched on")
-        let frameAtTap = done.frame
-        done.tap()
-        if wait(for: done, toMatch: Self.doneIsOff), wait(for: app.keyboards.firstMatch, toMatch: "exists == false", timeout: 5) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "there is no keyboard to close")
+        let before = focusedElement(app)
+        let heldBefore = before.exists ? before.debugDescription : "nothing"
+        app.typeText("\n")
+        if wait(for: keyboard, toMatch: "exists == false", timeout: 5) {
             return
         }
         shoot(app, "close-keyboard-failed")
-        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+        let focused = focusedElement(app)
         var lines = [
-            "Done frame when tapped: \(frameAtTap)",
-            "Done now: exists \(done.exists), hittable \(done.exists && done.isHittable), enabled \(done.exists && done.isEnabled), frame \(done.exists ? done.frame : .zero)",
-            "Keyboard: exists \(app.keyboards.firstMatch.exists), frame \(app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame : .zero)",
+            "Keyboard: exists \(keyboard.exists), frame \(keyboard.exists ? keyboard.frame : .zero)",
+            "Element with the keyboard before Return: \(heldBefore)",
         ]
         if focused.exists {
-            lines.append("Element with the keyboard: \(focused.debugDescription)")
+            lines.append("Element with the keyboard now: \(focused.debugDescription)")
         } else {
-            lines.append("No element reports the keyboard focus.")
+            lines.append("No element reports the keyboard focus now.")
         }
         let note = XCTAttachment(string: lines.joined(separator: "\n"))
         note.name = "close-keyboard-failed-details"
         note.lifetime = .keepAlways
         add(note)
-        XCTFail("Done did not close the keyboard. \(lines.joined(separator: " | "))")
+        XCTFail("Return did not close the keyboard. \(lines.joined(separator: " | "))")
+    }
+
+    @MainActor
+    func focusedElement(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
+    }
+
+    /// A text input by its identifier. An exercise row is a field that grows, which is a text view and
+    /// not a text field, so the kind is left open.
+    @MainActor
+    func input(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        let kinds = NSPredicate(
+            format: "identifier == %@ AND (elementType == %ld OR elementType == %ld)",
+            id, Int(XCUIElement.ElementType.textView.rawValue), Int(XCUIElement.ElementType.textField.rawValue)
+        )
+        return app.descendants(matching: .any).matching(kinds).firstMatch
+    }
+
+    /// True once the input with this identifier holds the keyboard.
+    @MainActor
+    func hasKeyboard(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 5) -> Bool {
+        let held = NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == true", id)
+        return app.descendants(matching: .any).matching(held).firstMatch.waitForExistence(timeout: timeout)
+    }
+
+    /// Types an exercise into the row that holds the keyboard and presses Return, which has to bring up
+    /// the next row (`<form>.exercise.<next>`) and give it the keyboard.
+    @MainActor
+    func typeExercise(_ app: XCUIApplication, _ name: String, form: String, thenRow next: Int) {
+        app.typeText(name)
+        app.typeText("\n")
+        XCTAssertTrue(input(app, "\(form).exercise.\(next)").waitForExistence(timeout: 5), "Return after \(name) added no row")
+        XCTAssertTrue(hasKeyboard(app, "\(form).exercise.\(next)"), "Return after \(name) did not move the keyboard to the row below")
+    }
+
+    /// Opens a wheel row if it is not open (a tap on `<id>`) and turns its wheels: `turns` pairs a wheel
+    /// (0 is the first from the left) with the entry it is turned to, as written on the wheel.
+    @MainActor
+    func setWheel(_ app: XCUIApplication, _ id: String, _ turns: [(Int, String)]) {
+        let row = app.buttons[id]
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "there is no row \(id)")
+        let picker = app.pickers["\(id).wheel"]
+        if !picker.exists {
+            if !row.isHittable {
+                app.swipeUp()
+            }
+            XCTAssertTrue(wait(for: row, toMatch: "isHittable == true"), "the row \(id) cannot be reached")
+            row.tap()
+        }
+        XCTAssertTrue(picker.waitForExistence(timeout: 5), "a tap on \(id) opened no wheel")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "a keyboard is up while \(id) is set")
+        for (wheel, entry) in turns {
+            let element = picker.pickerWheels.element(boundBy: wheel)
+            XCTAssertTrue(element.waitForExistence(timeout: 5), "\(id) has no wheel \(wheel)")
+            element.adjust(toPickerWheelValue: entry)
+        }
     }
 
     /// The first element whose label contains `words`, whatever kind of element it is.
