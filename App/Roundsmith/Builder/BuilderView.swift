@@ -91,8 +91,9 @@ struct BuilderView: View {
             }
             // VoiceOver says what was deleted and that it can be undone; the bar itself appears at the
             // bottom of the screen, away from where the reader was.
-            .onChange(of: model.undoLine) { _, line in
-                if let line {
+            // Every delete is announced, also one that reads like the one before it.
+            .onChange(of: model.deleteCount) {
+                if let line = model.undoLine {
                     AccessibilityNotification.Announcement("\(line). Undo is at the bottom of the screen.").post()
                 }
             }

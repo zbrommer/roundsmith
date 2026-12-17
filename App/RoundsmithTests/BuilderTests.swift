@@ -219,9 +219,12 @@ struct BuilderViewModelTests {
         model.undoDelete()
         #expect(model.draft == original)
 
-        // A second delete replaces the first: Undo brings back the last one only.
+        // A second delete replaces the first: Undo brings back the last one only. Each delete counts,
+        // so the screen announces both even when they read the same.
+        let counted = model.deleteCount
         model.deleteBlock(original.items[0].id)
         model.deleteBlock(original.items[2].id)
+        #expect(model.deleteCount == counted + 2)
         #expect(model.undoLine == "Deleted “Walk”")
         model.undoDelete()
         #expect(model.draft.workout.blocks == [workout.blocks[1], workout.blocks[2]])
