@@ -199,7 +199,7 @@ private struct NumberField: View {
 
     var body: some View {
         TextField(
-            text: Binding(get: { text }, set: { text = QuickForm.digits($0) }),
+            text: $text,
             selection: $selection,
             prompt: Text(placeholder),
             axis: .horizontal
@@ -212,6 +212,15 @@ private struct NumberField: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
         .focused(focus, equals: field)
+        // Digits only (a paste can bring anything). The field and the form hold the same text, and the
+        // caret goes to the end of what is left.
+        .onChange(of: text) { _, typed in
+            let digits = QuickForm.digits(typed)
+            if digits != typed {
+                text = digits
+                selection = TextSelection(insertionPoint: digits.endIndex)
+            }
+        }
         // Runs again each time the field gets or loses the keyboard; the wait ends early when it does.
         .task(id: focus.wrappedValue == field) {
             guard focus.wrappedValue == field else { return }
