@@ -28,6 +28,9 @@ final class BuilderViewModel {
 
     /// The last delete, kept so it can be undone. It counts only while the blocks are as it left them.
     private var lastRemoval: WorkoutDraft.Removal?
+    /// Goes up with every delete, so the screen can tell two deletes apart that read the same
+    /// ("Deleted “Work”" twice).
+    private(set) var deleteCount = 0
 
     @ObservationIgnored private let store: any WorkoutStoring
     @ObservationIgnored private let initial: WorkoutDraft
@@ -109,12 +112,14 @@ final class BuilderViewModel {
     func deleteBlock(_ id: UUID) {
         if let removal = draft.delete(id) {
             lastRemoval = removal
+            deleteCount += 1
         }
     }
 
     func deleteBlocks(atOffsets offsets: IndexSet) {
         if let removal = draft.delete(atOffsets: offsets) {
             lastRemoval = removal
+            deleteCount += 1
         }
     }
 

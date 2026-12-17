@@ -5,8 +5,8 @@ import WorkoutCore
 ///
 /// Nothing on it is cut off, in portrait or landscape, at any text size. The ring takes the room the
 /// words leave. When the words do not fit at the size the phone asks for, they are drawn at the largest
-/// size that does fit; only when even the standard size does not fit do they scroll. The countdown and the
-/// controls never scroll.
+/// size that does fit; only when even the standard size does not fit do they scroll, under the ring at
+/// its smallest. The countdown and the controls never scroll.
 struct PlayerView: View {
     let model: PlayerViewModel
 
@@ -75,8 +75,14 @@ struct PlayerView: View {
                 portraitWords(state, limit: Self.textLimits.0)
                 portraitWords(state, limit: Self.textLimits.1)
                 portraitWords(state, limit: Self.textLimits.2)
-                ScrollView {
-                    portraitWords(state, limit: Self.textLimits.2)
+                // Even the smallest text does not fit: the ring stays where it is, at its smallest, and
+                // the words scroll under it.
+                VStack(spacing: 16) {
+                    ring(state, smallest: 170)
+                        .frame(width: 170, height: 170)
+                    ScrollView {
+                        landscapeWords(state, limit: Self.textLimits.2)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -118,7 +124,8 @@ struct PlayerView: View {
         .padding()
     }
 
-    /// The words beside the ring in landscape, no larger than `limit`.
+    /// The words without the ring, no larger than `limit`: beside the ring in landscape, and under it in
+    /// portrait when they have to scroll.
     private func landscapeWords(_ state: EngineState, limit: DynamicTypeSize) -> some View {
         VStack(spacing: 10) {
             header(state)
