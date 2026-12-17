@@ -2,72 +2,14 @@ import XCTest
 
 /// Drives the workout list and the quick generate form. Every launch gets its own store in memory (seeded
 /// with the starter workouts, or empty), so no test sees what another left behind, and silent test audio.
-final class WorkoutsUITests: XCTestCase {
-    override func setUpWithError() throws {
-        continueAfterFailure = false
-    }
-
-    @MainActor
-    private func launch(store: String = "-RoundsmithMemoryStore", staged: [String] = []) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-RoundsmithSilentAudio", store] + staged
-        app.launch()
-        return app
-    }
-
-    @MainActor
-    private func shoot(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    @MainActor
-    private func wait(for element: XCUIElement, toMatch format: String, _ argument: String = "", timeout: TimeInterval = 10) -> Bool {
-        let predicate = NSPredicate(format: format, argument)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
-    }
-
-    /// Taps a number field the way a finger does (one plain tap, wherever it lands), types, and closes the
-    /// keyboard. The field may already hold a number: the tap selects it, so what is typed replaces it.
-    @MainActor
-    private func type(_ app: XCUIApplication, _ text: String, into field: XCUIElement) {
-        XCTAssertTrue(wait(for: field, toMatch: "isHittable == true"), "a field is not on screen: \(field)")
-        field.tap()
-        app.typeText(text)
-        closeKeyboard(app)
-    }
-
-    /// Presses the Done button in the bar above the keyboard, so the keyboard does not cover the next field.
-    @MainActor
-    private func closeKeyboard(_ app: XCUIApplication) {
-        let done = app.buttons["keyboard.done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5), "the keyboard has no Done button")
-        done.tap()
-        XCTAssertTrue(wait(for: done, toMatch: "exists == false"), "Done did not close the keyboard")
-    }
-
-    /// The first element whose label contains `words`, whatever kind of element it is.
-    @MainActor
-    private func text(_ app: XCUIApplication, containing words: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
-    }
-
-    /// True when `upper` is above `lower` on screen.
-    @MainActor
-    private func isAbove(_ upper: XCUIElement, _ lower: XCUIElement) -> Bool {
-        upper.frame.minY < lower.frame.minY
-    }
-
+final class WorkoutsUITests: RoundsmithUITestCase {
     @MainActor
     func testQuickGenerateBuildsAWorkoutFromWhatIsTypedAndStartsIt() throws {
         let app = launch()
         let week1 = app.buttons["workout.Week 1"]
         XCTAssertTrue(week1.waitForExistence(timeout: 30), "the workout list never appeared")
 
-        app.buttons["list.quick"].tap()
+        openQuickGenerate(app)
         let exercises = app.textViews["quick.exercises"]
         XCTAssertTrue(exercises.waitForExistence(timeout: 10), "the quick generate form never opened")
         let summary = app.staticTexts["quick.summary"]
@@ -124,7 +66,7 @@ final class WorkoutsUITests: XCTestCase {
         let app = launch()
         XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 30), "the workout list never appeared")
 
-        app.buttons["list.quick"].tap()
+        openQuickGenerate(app)
         let save = app.buttons["quick.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10), "the quick generate form never opened")
         XCTAssertFalse(app.staticTexts["quick.issue"].firstMatch.exists, "a new form already shows a problem")
@@ -244,15 +186,14 @@ final class WorkoutsUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(field.frame.minY, bar.frame.maxY - 1, "the field with the keyboard is under the navigation bar")
         XCTAssertGreaterThan(field.frame.height, 10, "the field with the keyboard has no height")
 
-        done.tap()
-        XCTAssertTrue(wait(for: done, toMatch: "exists == false"), "Done did not close the keyboard")
+        closeKeyboard(app)
     }
 
     @MainActor
     func testTheFieldBeingTypedIntoStaysAboveTheKeyboardAndTheBar() throws {
         let app = launch()
         XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 30), "the workout list never appeared")
-        app.buttons["list.quick"].tap()
+        openQuickGenerate(app)
         XCTAssertTrue(app.textViews["quick.exercises"].waitForExistence(timeout: 10), "the quick generate form never opened")
 
         try checkKeyboardUp(app, field: app.textFields["quick.name"], shot: "20-keyboard-name")
@@ -273,7 +214,7 @@ final class WorkoutsUITests: XCTestCase {
                       "the error screen does not say that nothing was deleted")
         let retry = app.buttons["storeError.retry"]
         XCTAssertTrue(retry.isHittable, "the error screen has no Try again button")
-        XCTAssertFalse(app.buttons["list.quick"].exists, "the error screen offers to make a workout")
+        XCTAssertFalse(app.buttons["list.add"].exists, "the error screen offers to make a workout")
         XCTAssertFalse(app.buttons["empty.starters"].exists, "the error screen offers the starter workouts")
         shoot(app, "24-store-error")
 
@@ -288,12 +229,12 @@ final class WorkoutsUITests: XCTestCase {
         let title = text(app, containing: "Your workouts could not be read")
         XCTAssertTrue(title.waitForExistence(timeout: 30), "the could-not-be-read screen never appeared")
         XCTAssertFalse(text(app, containing: "No workouts yet").exists, "a list that could not be read is shown as empty")
-        XCTAssertFalse(app.buttons["list.quick"].isEnabled, "a workout can be added to a list that could not be read")
+        XCTAssertFalse(app.buttons["list.add"].isEnabled, "a workout can be added to a list that could not be read")
         shoot(app, "25-list-not-read")
 
         app.buttons["storeError.retry"].tap()
         XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 10), "Try again did not show the list")
-        XCTAssertTrue(app.buttons["list.quick"].isEnabled, "the list is back and a workout still cannot be added")
+        XCTAssertTrue(app.buttons["list.add"].isEnabled, "the list is back and a workout still cannot be added")
     }
 
     @MainActor

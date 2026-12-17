@@ -13,16 +13,22 @@ struct QuickSession: Identifiable {
     let model: QuickGenerateViewModel
 }
 
-/// The entry screen: the saved workouts. Tap one to open the player; the row's menu copies, moves and
-/// deletes it.
+/// The entry screen: the saved workouts. Tap one to open the player; the row's menu edits, copies, moves
+/// and deletes it; "+" makes a new one, in the builder or with the quick generate form.
 struct WorkoutListView: View {
+    private enum AfterSheet {
+        case start(Workout)
+        case editSteps(Workout)
+    }
+
     let model: WorkoutListViewModel
     let services: AppServices
 
     @State private var session: PlayerSession?
     @State private var quick: QuickSession?
-    /// A workout to start once the quick generate sheet has gone.
-    @State private var startAfterSheet: Workout?
+    @State private var builder: BuilderSession?
+    /// What the quick generate form asked for, done once its sheet has gone.
+    @State private var afterSheet: AfterSheet?
     @State private var pendingDelete: StoredWorkout?
 
     var body: some View {
@@ -47,24 +53,43 @@ struct WorkoutListView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        openQuickGenerate()
+                    Menu {
+                        Button {
+                            openBuilder(model.makeBuilder())
+                        } label: {
+                            Label("New workout", systemImage: "square.and.pencil")
+                        }
+                        Button {
+                            openQuickGenerate()
+                        } label: {
+                            Label("Quick generate", systemImage: "bolt")
+                        }
                     } label: {
-                        Label("Quick generate", systemImage: "plus")
+                        Label("Add a workout", systemImage: "plus")
                     }
                     .disabled(model.loadError != nil)
-                    .accessibilityIdentifier("list.quick")
+                    .accessibilityIdentifier("list.add")
                 }
             }
         }
         .fullScreenCover(item: $session) { session in
             PlayerView(model: session.model)
         }
-        .sheet(item: $quick, onDismiss: startPending) { quick in
-            QuickGenerateView(model: quick.model) { workout, start in
+        .fullScreenCover(item: $builder) { builder in
+            BuilderView(model: builder.model) { _ in
                 model.reload()
-                if start {
-                    startAfterSheet = workout
+            }
+        }
+        .sheet(item: $quick, onDismiss: doPending) { quick in
+            QuickGenerateView(model: quick.model) { outcome in
+                switch outcome {
+                case .saved(let workout, let start):
+                    model.reload()
+                    if start {
+                        afterSheet = .start(workout)
+                    }
+                case .editSteps(let workout):
+                    afterSheet = .editSteps(workout)
                 }
             }
         }
@@ -160,6 +185,11 @@ struct WorkoutListView: View {
             Menu {
                 if row.workout != nil {
                     Button {
+                        openBuilder(model.makeBuilder(editing: row))
+                    } label: {
+                        Label("Edit workout", systemImage: "pencil")
+                    }
+                    Button {
                         model.duplicate(row.id)
                     } label: {
                         Label("Duplicate", systemImage: "plus.square.on.square")
@@ -199,13 +229,17 @@ struct WorkoutListView: View {
             ContentUnavailableView {
                 Label("No workouts yet", systemImage: "list.bullet.rectangle")
             } description: {
-                Text("Type in your exercises and timings to make one, or bring back the starter workouts.")
+                Text("Type in your exercises and timings to make one, build one step by step, or bring back the starter workouts.")
             } actions: {
                 Button("Quick generate") {
                     openQuickGenerate()
                 }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("empty.quick")
+                Button("New workout") {
+                    openBuilder(model.makeBuilder())
+                }
+                .accessibilityIdentifier("empty.new")
                 Button("Add the starter workouts") {
                     model.addStarters()
                 }
@@ -238,10 +272,20 @@ struct WorkoutListView: View {
         quick = QuickSession(model: model.makeQuickGenerate())
     }
 
-    private func startPending() {
-        guard let workout = startAfterSheet else { return }
-        startAfterSheet = nil
-        open(workout)
+    private func openBuilder(_ builderModel: BuilderViewModel?) {
+        guard let builderModel else { return }
+        builder = BuilderSession(model: builderModel)
+    }
+
+    private func doPending() {
+        guard let pending = afterSheet else { return }
+        afterSheet = nil
+        switch pending {
+        case .start(let workout):
+            open(workout)
+        case .editSteps(let workout):
+            openBuilder(model.makeBuilder(starting: workout))
+        }
     }
 }
 

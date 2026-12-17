@@ -72,6 +72,17 @@ final class WorkoutListViewModel {
         QuickGenerateViewModel(store: store)
     }
 
+    /// A builder for a new workout: empty, or starting from `workout` (unsaved work from the quick form).
+    func makeBuilder(starting workout: Workout? = nil) -> BuilderViewModel {
+        BuilderViewModel(store: store, starting: workout)
+    }
+
+    /// A builder that changes this row, or nil for a row whose workout cannot be read.
+    func makeBuilder(editing row: StoredWorkout) -> BuilderViewModel? {
+        guard let workout = row.workout else { return nil }
+        return BuilderViewModel(store: store, editing: row.id, workout: workout)
+    }
+
     private func change(_ body: () throws -> Void) {
         do {
             try body()

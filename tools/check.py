@@ -90,13 +90,21 @@ STORE_SYMBOLS = (
     r"\bDataStoreConfiguration\b", r"\bNSPersistent\w*", r"\bNSManagedObject\w*",
     r"\bCK(?:Container|Database|Record|SyncEngine)\w*", r"\bNSUbiquitous\w*", r"[Uu]biquit(?:y|ous)\w*",
 )
-# Calls that wipe a whole store. `.erase` with or without a call, so a reference to the method counts.
+# Calls that wipe a whole store. `.erase` with or without a call (a reference to the method counts) and
+# with or without backticks. These are matched across lines, so a label on the next line counts.
 STORE_WIPE_SYMBOLS = (
-    r"\bdeleteAllData\b", r"\.erase\b", r"\bdestroyPersistentStore\b", r"\bdelete\s*\(\s*model\s*:",
+    r"\bdeleteAllData\b", r"\.\s*`?erase\b", r"\bdestroyPersistentStore\b", r"\bdelete`?\s*\(\s*model\s*:",
 )
-# File calls that could delete, move or overwrite the store file. The app writes no file of its own (the
-# store is SwiftData's), so its code names none of them; the test targets use them on temporary folders.
-STORE_FILE_SYMBOLS = (r"\bremoveItem\b", r"\bmoveItem\b", r"\breplaceItem\w*", r"\bwrite\s*\(\s*to\s*:")
+# File calls that could delete, move, overwrite or replace the store file. The app writes no file of its
+# own (the store is SwiftData's), so its code names none of them; the test targets use them on temporary
+# folders. `remove(`, `rename(` and `unlink(` are the C calls: refused as a bare call or behind a module
+# name, so `list.remove(at:)` is fine and a function of the app's own is not called `remove`.
+STORE_FILE_SYMBOLS = (
+    r"\bremoveItem\b", r"\bmoveItem\b", r"\breplaceItem\w*", r"\btrashItem\b", r"\bcopyItem\b", r"\bcreateFile\b",
+    r"\bwrite`?\s*\(\s*to(?:File)?\s*:", r"\bFileHandle\b\s*(?:\.\s*init\s*)?\(\s*for(?:WritingTo|WritingAtPath|Updating|UpdatingAtPath)\b",
+    r"\bOutputStream\b", r"\bunlink\s*\(",
+    r"(?<![.\w`])(?<!func )(?:remove|rename)\s*\(", r"\b(?:Darwin|Foundation|Glibc)\s*\.\s*(?:remove|rename|unlink)\b",
+)
 # APIs on Apple's required-reason list. The privacy manifest declares none, so the app's code names none.
 # A tripwire, not a proof: it knows these spellings only.
 REQUIRED_REASON_SYMBOLS = (
@@ -983,6 +991,20 @@ def swift_symbol_fails(repo: Repo, paths: list[str], symbols: tuple[str, ...], w
     return fails
 
 
+def swift_text_fails(repo: Repo, paths: list[str], symbols: tuple[str, ...], why: str) -> list[str]:
+    """As `swift_symbol_fails`, but each file is matched as one text (every line without its `//` comment),
+    so a call whose label is on the next line counts. The failure names the line the match starts on."""
+    fails = []
+    pattern = re.compile("|".join(symbols))
+    for path in paths:
+        text = "\n".join(swift_code(line) for line in repo.files[path].splitlines())
+        for m in pattern.finditer(text):
+            number = text.count("\n", 0, m.start()) + 1
+            shown = " ".join(m.group(0).split())
+            fails.append(f"{path}:{number}: `{shown}` {why}")
+    return fails
+
+
 def rule_audio_one_place(repo: Repo) -> list[str]:
     """The audio session, the engine, the synthesizer and every other player are named only under
     App/Roundsmith/Audio/, and every `setCategory(` line there mixes with other audio."""
@@ -1028,6 +1050,13 @@ def rule_swiftdata_local(repo: Repo) -> list[str]:
     fails = []
     sources = repo.under("App/", ".swift")
     for path in sources:
+        if path == STORE_FACTORY:
+            # `swift_bare` does not understand raw strings: `#"""#` would read as the start of a multi-line
+            # string and hide the rest of the file. The factory needs none, so it has none.
+            for number, line in enumerate(repo.files[path].splitlines(), 1):
+                if re.search(r'#"', line):
+                    fails.append(f"{path}:{number}: a raw string (`#\"`) in {STORE_FACTORY}; this check cannot "
+                                 "read past one, so the file that makes the stores has none")
         bare = swift_bare(repo.files[path])
         if path != STORE_FACTORY:
             whole = "\n".join(bare)
@@ -1087,12 +1116,12 @@ def rule_swiftdata_local(repo: Repo) -> list[str]:
 def rule_no_store_wipe(repo: Repo) -> list[str]:
     """No call deletes every saved workout, and the app's own code names no call that could delete, move
     or overwrite the store file."""
-    fails = swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"), STORE_WIPE_SYMBOLS,
-                               "deletes every saved workout at once and cannot be undone; a workout is deleted "
-                               "only one at a time, by the user")
-    return fails + swift_symbol_fails(repo, repo.under("App/Roundsmith/", ".swift"), STORE_FILE_SYMBOLS,
-                                      "can delete, move or overwrite a file; the app writes no file of its own, "
-                                      "and nothing but SwiftData touches the store file")
+    fails = swift_text_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"), STORE_WIPE_SYMBOLS,
+                             "deletes every saved workout at once and cannot be undone; a workout is deleted "
+                             "only one at a time, by the user")
+    return fails + swift_text_fails(repo, repo.under("App/Roundsmith/", ".swift"), STORE_FILE_SYMBOLS,
+                                    "can delete, move, copy over or overwrite a file; the app writes no file of its "
+                                    "own, and nothing but SwiftData touches the store file")
 
 
 def text_hash(text: str) -> str:
@@ -1483,6 +1512,13 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("an inferred container with a comment before for:", add(
             "App/Roundsmith/Mutant.swift",
             "let store = SwiftDataWorkoutStore(container: try .init( // all of it\n    for: SavedWorkout.self))\n")),
+        ("a raw string that hides the rest of the factory", sub(
+            STORE_FACTORY, r"^(\s*)(let schema = Schema\(versionedSchema: CurrentSchema\.self\))$",
+            r'\1let quote = #"""#\n\1\2\n\1let other = ModelConfiguration(url: URL(filePath: "x"))')),
+        ("a raw string that hides the rest of its line", sub(
+            STORE_FACTORY, r"^(\s*)(let configuration = ModelConfiguration\(\"Roundsmith\".*), cloudKitDatabase: \.none\)$",
+            r'\1let slash = #"\\"#; \2) // "')),
+        ("a raw string in a comment-free line of the factory", append(STORE_FACTORY, '\nlet note = #"plain"#\n')),
         ("a container without the configurations label", sub(STORE_FACTORY, r", configurations: configuration\)", ")")),
         ("a container without the migration plan", sub(STORE_FACTORY, r"migrationPlan: RoundsmithMigrationPlan\.self, ", "")),
         ("an inferred container in the factory", append(
@@ -1525,6 +1561,33 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContext) throws { try c.delete(model: SavedWorkout.self) }\n")),
         ("every row of a model deleted in a test", add(
             "App/RoundsmithTests/Mutant.swift", "func reset(_ c: ModelContext) throws { try c.delete (model: SavedWorkout.self) }\n")),
+        ("every row of a model deleted, the label on the next line", add(
+            "App/Roundsmith/Storage/Mutant.swift",
+            "func reset(_ c: ModelContext) throws {\n    try c.delete(\n        model: SavedWorkout.self)\n}\n")),
+        ("erase in backticks", add(
+            "App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContainer) throws { try c.`erase`() }\n")),
+        ("the store file overwritten, the label on the next line", add(
+            "App/Roundsmith/Mutant.swift", "func blank(_ url: URL) throws {\n    try Data().write(\n        to: url)\n}\n")),
+        ("the store file overwritten by path", add(
+            "App/Roundsmith/Mutant.swift", 'func blank(_ path: String) throws { try "".write(toFile: path, atomically: true, encoding: .utf8) }\n')),
+        ("the store file put in the trash", add(
+            "App/Roundsmith/Mutant.swift", "func bin(_ url: URL) throws { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }\n")),
+        ("the store file created anew", add(
+            "App/Roundsmith/Mutant.swift", "func fresh(_ path: String) { _ = FileManager.default.createFile(atPath: path, contents: nil) }\n")),
+        ("a file copied over the store", add(
+            "App/Roundsmith/Mutant.swift", "func over(_ a: URL, _ b: URL) throws { try FileManager.default.copyItem(at: a, to: b) }\n")),
+        ("a file handle for writing", add(
+            "App/Roundsmith/Mutant.swift", "func open(_ url: URL) throws -> FileHandle { try FileHandle(forWritingTo: url) }\n")),
+        ("a file handle for updating", add(
+            "App/Roundsmith/Mutant.swift", "func open(_ url: URL) throws -> FileHandle { try FileHandle(forUpdating: url) }\n")),
+        ("an output stream", add(
+            "App/Roundsmith/Mutant.swift", "func stream(_ url: URL) -> OutputStream? { OutputStream(url: url, append: false) }\n")),
+        ("unlink on the store path", add("App/Roundsmith/Mutant.swift", "func gone(_ path: String) { unlink(path) }\n")),
+        ("the C remove on the store path", add("App/Roundsmith/Mutant.swift", "func gone(_ path: String) { _ = remove(path) }\n")),
+        ("the C rename on the store path", add(
+            "App/Roundsmith/Mutant.swift", "func aside(_ a: String, _ b: String) { _ = rename(a, b) }\n")),
+        ("the C remove behind its module name", add(
+            "App/Roundsmith/Mutant.swift", "func gone(_ path: String) { _ = Darwin.remove(path) }\n")),
         ("the store file removed", add(
             "App/Roundsmith/Storage/Mutant.swift", "func reset(_ url: URL) throws { try FileManager.default.removeItem(at: url) }\n")),
         ("the store file moved aside", add(
@@ -1610,6 +1673,13 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
     ]),
     ("no call wipes the store", rule_no_store_wipe, [
         ("a rollback of the context", add("App/Roundsmith/Storage/Mutant.swift", "func undo(_ c: ModelContext) { c.rollback() }\n")),
+        ("an element taken out of a list, and a list renamed by its own method", add(
+            "App/Roundsmith/Mutant.swift",
+            "func trim(_ names: inout [String], _ book: Book) {\n    names.remove(at: 0)\n    names.removeAll()\n"
+            "    book.rename(to: \"x\")\n}\n")),
+        ("a block deleted from a draft", add(
+            "App/Roundsmith/Mutant.swift", "func drop(_ draft: inout WorkoutDraft, _ id: UUID) {\n    draft.delete(id)\n"
+            "    draft.delete(atOffsets: IndexSet(integer: 0))\n}\n")),
         ("one row deleted", add(
             "App/Roundsmith/Storage/Mutant.swift", "func drop(_ c: ModelContext, _ row: SavedWorkout) { c.delete(row) }\n")),
         ("a test that clears its own temporary folder", add(
