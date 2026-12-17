@@ -202,8 +202,9 @@ final class PlayerUITests: XCTestCase {
     func testClosingARunningWorkoutAsksFirst() throws {
         let app = launch(extra: Self.largeText)
 
-        let easyDay = app.buttons["workout.Easy day"]
-        XCTAssertTrue(easyDay.waitForExistence(timeout: 30), "the starter list never appeared")
+        // The first row: at this text size the rows further down are not on screen.
+        let workout = app.buttons["workout.Week 1"]
+        XCTAssertTrue(workout.waitForExistence(timeout: 30), "the starter list never appeared")
 
         // Voice and beeps off: Settings says what that means.
         app.buttons["list.settings"].tap()
@@ -213,10 +214,10 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(note.waitForExistence(timeout: 5), "Settings does not say what a silent workout means")
         shoot(app, "46-settings-silent-large-text")
         app.buttons["settings.done"].tap()
-        XCTAssertTrue(wait(for: easyDay, toMatch: "isHittable == true"), "Done did not return to the list")
+        XCTAssertTrue(wait(for: workout, toMatch: "isHittable == true"), "Done did not return to the list")
 
         // The player: ready at once (there is no voice to wait for), and it says why it will be quiet.
-        easyDay.tap()
+        workout.tap()
         let start = app.buttons["player.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "the player never opened")
         XCTAssertTrue(wait(for: start, toMatch: "isEnabled == true"), "Start never became ready")
@@ -264,6 +265,6 @@ final class PlayerUITests: XCTestCase {
         app.buttons["player.close"].tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "closing did not ask the second time")
         confirm.tap()
-        XCTAssertTrue(easyDay.waitForExistence(timeout: 10), "ending did not return to the list")
+        XCTAssertTrue(workout.waitForExistence(timeout: 10), "ending did not return to the list")
     }
 }
