@@ -21,9 +21,7 @@ struct RoundsmithApp: App {
         // A store that did not open is tried again each time the app comes to the front: the first try
         // may have run before the phone was unlocked, when the file could not be read yet.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                root.retry()
-            }
+            root.sceneChanged(to: phase)
         }
     }
 }
@@ -61,6 +59,14 @@ final class AppRoot {
     func retry() {
         guard case .failed = state else { return }
         state = Self.launch(open(), arguments: arguments)
+    }
+
+    /// The app came to the front, went to the back or became inactive. Coming to the front tries a store
+    /// that did not open once more; nothing else does anything.
+    func sceneChanged(to phase: ScenePhase) {
+        if phase == .active {
+            retry()
+        }
     }
 
     private static func launch(_ opening: StoreOpening, arguments: [String]) -> Launch {
