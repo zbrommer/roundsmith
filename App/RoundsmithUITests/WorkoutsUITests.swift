@@ -66,10 +66,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
 
     @MainActor
     func testQuickGenerateSavesWithoutStartingAndRefusesAnEmptyForm() throws {
-        let app = launch()
-        XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 30), "the workout list never appeared")
-
-        openQuickGenerate(app)
+        let app = launchEmpty(opening: "empty.quick")
         let save = app.buttons["quick.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10), "the quick generate form never opened")
         XCTAssertFalse(app.staticTexts["quick.issue"].firstMatch.exists, "a new form already shows a problem")
@@ -189,9 +186,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
 
     @MainActor
     func testTheFieldBeingTypedIntoStaysAboveTheKeyboardAndWheelsNeedNoKeyboard() throws {
-        let app = launch()
-        XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 30), "the workout list never appeared")
-        openQuickGenerate(app)
+        let app = launchEmpty(opening: "empty.quick")
         let first = input(app, "quick.exercise.0")
         XCTAssertTrue(first.waitForExistence(timeout: 10), "the quick generate form never opened")
         let keyboard = app.keyboards.firstMatch
@@ -220,8 +215,8 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         // The last row of the form: its wheels open below it, and a time takes minutes and seconds.
         // 1 round of 30 s and a cool-down of 2 min 5 s.
         let coolDown = app.buttons["quick.coolDown"]
-        app.swipeUp()
-        XCTAssertTrue(wait(for: coolDown, toMatch: "isHittable == true"), "the Cool-down row cannot be reached")
+        XCTAssertTrue(coolDown.waitForExistence(timeout: 5), "the form has no Cool-down row")
+        reveal(app, coolDown)
         XCTAssertEqual(coolDown.label, "Cool-down, None")
         coolDown.tap()
         XCTAssertTrue(app.pickers["quick.coolDown.wheel"].waitForExistence(timeout: 5), "a tap on Cool-down opened no wheel")
@@ -235,6 +230,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         XCTAssertFalse(keyboard.exists, "a keyboard came up for a time")
 
         // A second tap on the row closes its wheels.
+        reveal(app, coolDown)
         coolDown.tap()
         XCTAssertTrue(wait(for: app.pickers["quick.coolDown.wheel"], toMatch: "exists == false", timeout: 5),
                       "a second tap on Cool-down left its wheels open")
