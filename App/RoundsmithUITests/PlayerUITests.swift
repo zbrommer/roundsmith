@@ -74,14 +74,6 @@ final class PlayerUITests: XCTestCase {
     }
 
     @MainActor
-    private func shoot(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
-
-    @MainActor
     private func wait(for element: XCUIElement, toMatch format: String, _ argument: String = "", timeout: TimeInterval = 10) -> Bool {
         let predicate = NSPredicate(format: format, argument)
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
