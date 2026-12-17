@@ -1,4 +1,75 @@
+import UIKit
 import XCTest
+
+/// The one way a UI test takes a screenshot.
+///
+/// A screenshot of the app taken while the phone is on its side comes out wrong: the screen's own
+/// upright-portrait picture, unturned, in the left part of a landscape canvas, the rest black and the
+/// bottom of the picture cut off. So the picture is taken of the whole screen and, in landscape, turned
+/// upright here. Two checks then go red on a picture like the wrong one: its shape must match how the
+/// app is turned, and its far edge must not be a black band.
+extension XCTestCase {
+    @MainActor
+    func shoot(_ app: XCUIApplication, _ name: String) {
+        let window = app.windows.firstMatch.frame
+        let landscape = window.width > window.height
+        let picture = ScreenPicture.upright(XCUIScreen.main.screenshot().image, landscape: landscape,
+                                            device: XCUIDevice.shared.orientation)
+        let shot = XCTAttachment(image: picture, quality: .original)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        let size = ScreenPicture.pixelSize(picture)
+        XCTAssertEqual(size.width > size.height, landscape,
+                       "screenshot \(name) is \(Int(size.width)) x \(Int(size.height)), which is not the shape of the screen as it is turned")
+        XCTAssertFalse(ScreenPicture.farEdgeIsBlack(picture), "screenshot \(name) has a black band at its far edge: the screen was not drawn whole")
+    }
+}
+
+enum ScreenPicture {
+    static func pixelSize(_ image: UIImage) -> CGSize {
+        guard let pixels = image.cgImage else { return image.size }
+        return CGSize(width: pixels.width, height: pixels.height)
+    }
+
+    /// The picture as a person holding the phone sees it. The screen is always pictured as it is built,
+    /// upright in portrait; with the app in landscape that picture is turned a quarter here.
+    static func upright(_ image: UIImage, landscape: Bool, device: UIDeviceOrientation) -> UIImage {
+        guard landscape, let pixels = image.cgImage, pixels.width < pixels.height else { return image }
+        let width = CGFloat(pixels.width)
+        let height = CGFloat(pixels.height)
+        let turned = CGSize(width: height, height: width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: turned, format: format).image { context in
+            let canvas = context.cgContext
+            canvas.translateBy(x: turned.width / 2, y: turned.height / 2)
+            // With the phone turned to the left, what is upright to the eye lies turned clockwise in
+            // the screen's own picture: turn it back. Turned to the right, the other way.
+            canvas.rotate(by: device == .landscapeRight ? .pi / 2 : -.pi / 2)
+            UIImage(cgImage: pixels).draw(in: CGRect(x: -width / 2, y: -height / 2, width: width, height: height))
+        }
+    }
+
+    /// True when the last tenth of the picture's width is black from top to bottom.
+    static func farEdgeIsBlack(_ image: UIImage) -> Bool {
+        guard let pixels = image.cgImage else { return false }
+        let band = max(pixels.width / 10, 1)
+        guard let edge = pixels.cropping(to: CGRect(x: pixels.width - band, y: 0, width: band, height: pixels.height)) else { return false }
+        let side = 16
+        guard let canvas = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                     space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        canvas.draw(edge, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let data = canvas.data else { return false }
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        for index in stride(from: 0, to: side * side * 4, by: 4) where bytes[index] > 12 || bytes[index + 1] > 12 || bytes[index + 2] > 12 {
+            return false
+        }
+        return true
+    }
+}
 
 /// What the workout list, quick generate and builder UI tests share. Every launch gets its own store in
 /// memory (seeded with the starter workouts, or empty) and silent test audio, so no test sees what
@@ -14,14 +85,6 @@ class RoundsmithUITestCase: XCTestCase {
         app.launchArguments = ["-RoundsmithSilentAudio", store] + staged
         app.launch()
         return app
-    }
-
-    @MainActor
-    func shoot(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
     }
 
     @MainActor
