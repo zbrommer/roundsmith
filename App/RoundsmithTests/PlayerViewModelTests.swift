@@ -17,8 +17,12 @@ final class FakeAudio: CuePlaying {
     var isPlayingOut = false
     var calls: [Call] = []
     var prepared: [String] = []
+    var prepareCount = 0
 
-    func prepare(phrases: [String], settings: CueSettings) async { prepared = phrases }
+    func prepare(phrases: [String], settings: CueSettings) async {
+        prepared = phrases
+        prepareCount += 1
+    }
     func begin() { calls.append(.begin) }
     func schedule(_ cues: [Cue], immediate: Cue?, now: Date, deadline: Date?) {
         calls.append(.schedule(cues: cues, immediate: immediate, now: now, deadline: deadline))
@@ -37,6 +41,43 @@ final class FakeAudio: CuePlaying {
 
     var endCount: Int { calls.filter { $0 == .end }.count }
     var beginCount: Int { calls.filter { $0 == .begin }.count }
+}
+
+/// A sleep the test ends itself: it records how long was asked for and waits until `wake()`. A cancelled
+/// wait is not ended by the cancel, as a real sleep would be, so a test can wake it afterwards and see
+/// that the view model does nothing with it.
+@MainActor
+final class SleepGate {
+    private(set) var waits: [TimeInterval] = []
+    private var sleepers: [CheckedContinuation<Void, Never>] = []
+
+    var sleeping: Int { sleepers.count }
+
+    func sleep(_ seconds: TimeInterval) async {
+        waits.append(seconds)
+        await withCheckedContinuation { sleepers.append($0) }
+    }
+
+    /// Ends the oldest wait.
+    func wake() {
+        guard !sleepers.isEmpty else { return }
+        sleepers.removeFirst().resume()
+    }
+
+    func wakeAll() {
+        while !sleepers.isEmpty {
+            wake()
+        }
+    }
+}
+
+/// Lets every task that is ready on the main actor run. Everything these tests wait for is on the main
+/// actor, so no time passes.
+@MainActor
+func settle() async {
+    for _ in 0..<200 {
+        await Task.yield()
+    }
 }
 
 @MainActor
@@ -60,6 +101,7 @@ struct PlayerViewModelTests {
     let audio = FakeAudio()
     let haptics = FakeHaptics()
     let screen = FakeScreen()
+    let gate = SleepGate()
 
     init() {
         clock = ManualClock(Date(timeIntervalSinceReferenceDate: 1_000))
@@ -75,8 +117,9 @@ struct PlayerViewModelTests {
             .repeating(RepeatBlock(rounds: 3, workSeconds: 20, restSeconds: 10, exercises: ["A", "B"])),
             .step(WorkoutStep(name: "Cool", seconds: 5, kind: .coolDown)),
         ])
+        let sleeper = self.gate
         return PlayerViewModel(workout: workout ?? sample, clock: clock, audio: audio, haptics: haptics,
-                               screen: screen, settings: settings)
+                               screen: screen, settings: settings, sleep: { await sleeper.sleep($0) })
     }
 
     @Test func startBeginsAudioAndSchedulesTheWholeWorkoutWithTheFirstCueImmediate() throws {
@@ -395,5 +438,261 @@ struct PlayerViewModelTests {
         let schedule = try #require(audio.schedules.first)
         #expect(schedule.immediate == Cue(at: t0, sound: .stepBeep))
         #expect(schedule.cues.last == Cue(at: after(95), sound: .finishTones))
+    }
+
+    // MARK: A run without sound
+
+    @Test func withVoiceAndBeepsOffNothingIsAskedOfTheAudioLayer() async {
+        // What an earlier run with sound left in the shared audio layer.
+        audio.status = SoundStatus(problem: "Sound off: the audio could not start", voice: "Voice: 3/6 phrases",
+                                   voiceIncomplete: true, chosenVoiceMissing: true)
+        let model = makeModel(settings: CueSettings(voice: false, beeps: false))
+
+        // Nothing to render, so Start is ready before `prepare` has run, and `prepare` asks for nothing.
+        #expect(model.isReady)
+        await model.prepare()
+        #expect(model.isReady)
+        #expect(audio.prepareCount == 0)
+
+        model.start()
+        #expect(model.state.status == .running)
+        clock.advance(by: 4)
+        model.tick()
+        model.skip()
+        clock.advance(by: 1)
+        model.back()
+        model.pause()
+        clock.advance(by: 30)
+        model.skip()
+        model.resume()
+        audio.onSignal?(.routeChanged)
+        audio.onSignal?(.drained)
+        audio.onSignal?(.deadline)
+        audio.onSignal?(.statusChanged)
+        model.sceneChanged(active: false)
+        clock.advance(by: 20)
+        model.sceneChanged(active: true)
+        #expect(model.state.status == .running)
+
+        #expect(audio.beginCount == 0)
+        #expect(audio.schedules.isEmpty)
+        #expect(audio.prepareCount == 0)
+        // The screen still stays awake and taps still come: only sound is off.
+        #expect(screen.calls.contains(true))
+        #expect(haptics.played.contains(.stepStart))
+        // None of the shared layer's old status is shown; the one line says why it is quiet.
+        #expect(model.soundStatus == SoundStatus())
+        #expect(model.soundLine == PlayerViewModel.soundOffLine)
+        #expect(model.voiceLine == nil)
+
+        clock.advance(by: 500)
+        model.tick()
+        #expect(model.state.status == .finished)
+        #expect(audio.beginCount == 0)
+        #expect(audio.schedules.isEmpty)
+        #expect(screen.calls.last == false)
+        #expect(gate.waits.isEmpty)
+    }
+
+    @Test func aRunWithSoundWaitsForItsVoiceBeforeStartIsReady() {
+        #expect(!makeModel().isReady)
+        #expect(!makeModel(settings: CueSettings(voice: false)).isReady)
+        #expect(!makeModel(settings: CueSettings(beeps: false)).isReady)
+        #expect(makeModel(settings: CueSettings(voice: false, beeps: false, haptics: false)).isReady)
+    }
+
+    @Test func theSoundLineSaysWhatTheAudioLayerReports() async {
+        let model = makeModel()
+        #expect(model.soundLine == nil)
+        #expect(model.voiceLine == nil)
+
+        audio.status = SoundStatus(voiceIncomplete: true, chosenVoiceMissing: true)
+        audio.onSignal?(.statusChanged)
+        #expect(model.soundLine == PlayerViewModel.voiceUnavailableLine)
+        #expect(model.voiceLine == PlayerViewModel.voiceMissingLine)
+
+        audio.status = SoundStatus(problem: "Sound off: the audio could not start", voiceIncomplete: true)
+        audio.onSignal?(.statusChanged)
+        #expect(model.soundLine == "Sound off: the audio could not start")
+        #expect(model.voiceLine == nil)
+    }
+
+    @Test func aMissingVoiceIsNotMentionedWhenTheVoiceIsOff() {
+        let model = makeModel(settings: CueSettings(voice: false))
+        audio.status = SoundStatus(chosenVoiceMissing: true)
+        audio.onSignal?(.statusChanged)
+        #expect(model.voiceLine == nil)
+    }
+
+    // MARK: A voice that is ready after Start
+
+    @Test func aLateVoiceWaitsUntilTheFirstCueHasSounded() async {
+        let model = makeModel()
+        model.start()
+        clock.advance(by: 0.2)
+        await model.prepare()
+        await settle()
+
+        // 0.2 s into "Warm": its cue may be sounding. Nothing is scheduled again yet.
+        #expect(audio.schedules.count == 1)
+        #expect(gate.waits.count == 1)
+        #expect(abs((gate.waits.first ?? 0) - 2.8) < 0.000_001)
+
+        clock.advance(by: 2.8)
+        gate.wake()
+        await settle()
+        #expect(audio.schedules.count == 2)
+        #expect(abs(audio.schedules[1].now.timeIntervalSince(after(3))) < 0.001)
+        #expect(audio.schedules[1].immediate == nil)
+        // The cue times still come from the engine: the first beep is where it always was.
+        #expect(audio.schedules[1].cues.first == Cue(at: after(7), sound: .countdownBeep(secondsLeft: 3)))
+        #expect(gate.waits.count == 1)
+        #expect(model.state.status == .running)
+    }
+
+    @Test func aLateVoiceInsideTheCountdownWaitsIntoTheNextStep() async {
+        let model = makeModel()
+        model.start()
+        clock.advance(by: 8)
+        await model.prepare()
+        await settle()
+        // 2 s of "Warm" left: the beeps are sounding. The wait is those 2 s and 3 s of the next step.
+        #expect(audio.schedules.count == 1)
+        #expect(abs((gate.waits.first ?? 0) - 5) < 0.000_001)
+
+        clock.advance(by: 5)
+        gate.wake()
+        await settle()
+        #expect(model.state.currentStep?.name == "A")
+        #expect(audio.schedules.count == 2)
+        #expect(gate.waits.count == 1)
+    }
+
+    @Test func aPauseDuringTheWaitCancelsItAndResumeBringsTheVoiceIn() async {
+        let model = makeModel()
+        model.start()
+        clock.advance(by: 0.2)
+        await model.prepare()
+        await settle()
+        #expect(gate.sleeping == 1)
+
+        model.pause()
+        clock.advance(by: 10)
+        gate.wake()
+        await settle()
+        #expect(model.state.status == .paused)
+        #expect(audio.schedules.count == 1)
+        #expect(gate.waits.count == 1)
+
+        model.resume()
+        #expect(audio.schedules.count == 2)
+        await settle()
+        #expect(audio.schedules.count == 2)
+    }
+
+    @Test func anInterruptionDuringTheWaitCancelsIt() async {
+        let model = makeModel()
+        model.start()
+        clock.advance(by: 0.2)
+        await model.prepare()
+        await settle()
+        #expect(gate.sleeping == 1)
+
+        audio.onSignal?(.interrupted)
+        #expect(model.state.status == .paused)
+        clock.advance(by: 10)
+        gate.wake()
+        await settle()
+        #expect(model.state.status == .paused)
+        #expect(audio.schedules.count == 1)
+        #expect(gate.waits.count == 1)
+    }
+
+    @Test func aSkipDuringTheWaitSchedulesOnceAndTheWaitDoesNothingMore() async {
+        let model = makeModel()
+        model.start()
+        clock.advance(by: 0.2)
+        await model.prepare()
+        await settle()
+        #expect(gate.sleeping == 1)
+
+        model.skip()
+        #expect(audio.schedules.count == 2)
+        clock.advance(by: 5)
+        gate.wake()
+        await settle()
+        #expect(audio.schedules.count == 2)
+        #expect(gate.waits.count == 1)
+    }
+
+    @Test func leavingDuringTheWaitCancelsIt() async {
+        let model = makeModel()
+        model.start()
+        clock.advance(by: 0.2)
+        await model.prepare()
+        await settle()
+        #expect(gate.sleeping == 1)
+
+        model.leave()
+        clock.advance(by: 5)
+        gate.wake()
+        await settle()
+        #expect(audio.schedules.count == 1)
+        #expect(audio.calls.last == .end)
+    }
+
+    @Test func aWorkoutThatEndsDuringTheWaitIsNotScheduledAgain() async {
+        let model = makeModel(Workout(name: "Short", blocks: [.step(WorkoutStep(name: "Only", seconds: 4, kind: .work))]))
+        model.start()
+        clock.advance(by: 0.2)
+        await model.prepare()
+        await settle()
+        #expect(gate.sleeping == 1)
+
+        clock.advance(by: 30)
+        gate.wake()
+        await settle()
+        #expect(model.state.status == .finished)
+        #expect(audio.schedules.count == 1)
+        #expect(gate.waits.count == 1)
+    }
+
+    @Test func aWorkoutOfShortStepsGetsItsVoiceAfterThreeWaits() async {
+        // Six steps of 5 s: with 3 s guarded after each start and 3.1 s before each end, no moment is quiet.
+        let short = Workout(name: "Short steps", blocks: (1...6).map {
+            .step(WorkoutStep(name: "Step \($0)", seconds: 5, kind: .work))
+        })
+        let model = makeModel(short)
+        model.start()
+        clock.advance(by: 0.5)
+        await model.prepare()
+        await settle()
+        #expect(audio.schedules.count == 1)
+        // 4.5 s to the end of the step and 3 s into the next.
+        #expect(gate.waits.count == 1)
+        #expect(abs((gate.waits.last ?? 0) - 7.5) < 0.000_001)
+
+        clock.advance(by: 7.5)
+        gate.wake()
+        await settle()
+        // 3 s into the second step: 2 s left, and again 3 s into the next.
+        #expect(audio.schedules.count == 1)
+        #expect(gate.waits.count == 2)
+        #expect(abs((gate.waits.last ?? 0) - 5) < 0.000_001)
+
+        clock.advance(by: 5)
+        gate.wake()
+        await settle()
+        #expect(audio.schedules.count == 1)
+        #expect(gate.waits.count == 3)
+
+        // After the third wait it is scheduled whatever is sounding.
+        clock.advance(by: 5)
+        gate.wake()
+        await settle()
+        #expect(audio.schedules.count == 2)
+        #expect(gate.waits.count == 3)
+        #expect(audio.schedules[1].now == after(18))
+        #expect(model.state.status == .running)
     }
 }

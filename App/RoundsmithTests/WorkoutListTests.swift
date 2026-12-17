@@ -232,6 +232,32 @@ struct QuickGenerateViewModelTests {
         #expect(model.summary == "4 rounds · 6:00 total")
     }
 
+    @Test func closingAsksOnlyWhileThereIsSomethingToLose() throws {
+        #expect(!model.isDirty)
+        // An empty row added and a wheel left where it was: nothing entered yet.
+        model.form.exercises.add()
+        #expect(!model.isDirty)
+
+        model.form.exercises = ExerciseList(["Squat"])
+        #expect(model.isDirty)
+        model.form.exercises = ExerciseList([])
+        #expect(!model.isDirty)
+        model.form.restSeconds = 45
+        #expect(model.isDirty)
+
+        // Saved: nothing is lost by closing.
+        model.form.exercises = ExerciseList(["Squat"])
+        #expect(model.save() != nil)
+        #expect(!model.isDirty)
+    }
+
+    @Test func aFormHandedToTheBuilderHasNothingLeftToLose() {
+        model.form.exercises = ExerciseList(["Squat"])
+        #expect(model.isDirty)
+        #expect(model.handOver() != nil)
+        #expect(!model.isDirty)
+    }
+
     @Test func aStoreThatRefusesSaysWhyAndReturnsNothing() {
         let model = QuickGenerateViewModel(store: RefusingStore(rows: []))
         model.form.exercises = ExerciseList(["Squat"])
