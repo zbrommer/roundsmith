@@ -8,9 +8,9 @@ final class WorkoutsUITests: XCTestCase {
     }
 
     @MainActor
-    private func launch(store: String = "-RoundsmithMemoryStore") -> XCUIApplication {
+    private func launch(store: String = "-RoundsmithMemoryStore", staged: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-RoundsmithSilentAudio", store]
+        app.launchArguments = ["-RoundsmithSilentAudio", store] + staged
         app.launch()
         return app
     }
@@ -30,8 +30,8 @@ final class WorkoutsUITests: XCTestCase {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
-    /// Types into a number field that is still empty, then closes the keyboard. (An empty field, because
-    /// where a tap puts the caret in a field that already holds text is not something a test can rely on.)
+    /// Taps a number field the way a finger does (one plain tap, wherever it lands), types, and closes the
+    /// keyboard. The field may already hold a number: the tap selects it, so what is typed replaces it.
     @MainActor
     private func type(_ app: XCUIApplication, _ text: String, into field: XCUIElement) {
         XCTAssertTrue(wait(for: field, toMatch: "isHittable == true"), "a field is not on screen: \(field)")
@@ -40,13 +40,19 @@ final class WorkoutsUITests: XCTestCase {
         closeKeyboard(app)
     }
 
-    /// Presses the Done button above the keyboard, so the keyboard does not cover the next field.
+    /// Presses the Done button in the bar above the keyboard, so the keyboard does not cover the next field.
     @MainActor
     private func closeKeyboard(_ app: XCUIApplication) {
         let done = app.buttons["keyboard.done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5), "the keyboard has no Done button")
         done.tap()
         XCTAssertTrue(wait(for: done, toMatch: "exists == false"), "Done did not close the keyboard")
+    }
+
+    /// The first element whose label contains `words`, whatever kind of element it is.
+    @MainActor
+    private func text(_ app: XCUIApplication, containing words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
     }
 
     /// True when `upper` is above `lower` on screen.
@@ -71,13 +77,29 @@ final class WorkoutsUITests: XCTestCase {
         exercises.tap()
         app.typeText("Squat\nLunge")
         closeKeyboard(app)
-        // Work 1 min + the 30 s already there, rest 2 min + 30 s, 3 rounds: 3 x 90 + 2 x 150 = 570 s.
-        type(app, "1", into: app.textFields["quick.work.minutes"])
-        type(app, "2", into: app.textFields["quick.rest.minutes"])
+        // Work and Rest both hold "30". Work: tap and type over it; two exercises and no round count are
+        // two rounds, 2 x 45 + 30 = 120 s. Rest: tap, one delete (which clears the selected number), then
+        // type. With 3 rounds: 3 x 45 + 2 x 15 = 165 s.
+        let work = app.textFields["quick.work.seconds"]
+        let rest = app.textFields["quick.rest.seconds"]
+        XCTAssertEqual(work.value as? String, "30")
+        XCTAssertEqual(rest.value as? String, "30")
+        type(app, "45", into: work)
+        XCTAssertEqual(work.value as? String, "45", "typing into Work seconds did not replace the 30")
+        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "2 rounds · 2:00 total"),
+                      "the total did not follow Work seconds: \(summary.label)")
+        type(app, XCUIKeyboardKey.delete.rawValue + "15", into: rest)
+        XCTAssertEqual(rest.value as? String, "15", "delete and typing in Rest seconds did not replace the 30")
         type(app, "3", into: app.textFields["quick.rounds"])
-        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "3 rounds · 9:30 total"),
+        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "3 rounds · 2:45 total"),
                       "the total did not follow the form: \(summary.label)")
         shoot(app, "11-quick-form-filled")
+
+        // A field typed into once is replaced the same way the second time.
+        type(app, "50", into: work)
+        XCTAssertEqual(work.value as? String, "50", "typing into Work seconds a second time did not replace the 45")
+        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "3 rounds · 3:00 total"),
+                      "the total did not follow the second edit: \(summary.label)")
 
         app.buttons["quick.saveAndStart"].tap()
         let start = app.buttons["player.start"]
@@ -85,7 +107,7 @@ final class WorkoutsUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["player.kind"].label, "WORK")
         XCTAssertEqual(app.staticTexts["player.stepName"].label, "Squat")
         XCTAssertEqual(app.staticTexts["player.round"].label, "Round 1 of 3")
-        XCTAssertEqual(app.staticTexts["player.countdown"].label, "90 seconds left in this step")
+        XCTAssertEqual(app.staticTexts["player.countdown"].label, "50 seconds left in this step")
         XCTAssertEqual(app.staticTexts["player.next"].label, "Next: Rest")
         shoot(app, "12-quick-started")
 
@@ -188,5 +210,122 @@ final class WorkoutsUITests: XCTestCase {
         starters.tap()
         XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 10), "the starter workouts were not added")
         XCTAssertTrue(app.buttons["workout.Easy day"].exists, "Easy day was not added")
+    }
+
+    // MARK: The keyboard
+
+    /// With the keyboard up, the field being typed into is on screen between the navigation bar and the
+    /// pinned bar, and the pinned bar (total, Done, Save) is above the keyboard.
+    @MainActor
+    private func checkKeyboardUp(_ app: XCUIApplication, field: XCUIElement, shot: String) throws {
+        if !field.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(wait(for: field, toMatch: "isHittable == true"), "a field cannot be reached: \(field)")
+        field.tap()
+        let done = app.buttons["keyboard.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "the bar shows no Done button while a field has the keyboard")
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitForExistence(timeout: 5) else {
+            shoot(app, shot + "-no-keyboard")
+            throw XCTSkip("this Simulator shows no software keyboard, so nothing can be said about the room above it")
+        }
+        shoot(app, shot)
+
+        let summary = app.staticTexts["quick.summary"]
+        let save = app.buttons["quick.saveAndStart"]
+        let bar = app.navigationBars["Quick generate"]
+        XCTAssertTrue(bar.exists, "the form has no navigation bar")
+        XCTAssertTrue(save.isHittable, "Save and start cannot be pressed while the keyboard is up")
+        XCTAssertTrue(done.isHittable, "Done cannot be pressed while the keyboard is up")
+        XCTAssertLessThanOrEqual(save.frame.maxY, keyboard.frame.minY + 1, "the keyboard covers the Save buttons")
+        XCTAssertTrue(field.isHittable, "the field with the keyboard is covered")
+        XCTAssertLessThanOrEqual(field.frame.maxY, summary.frame.minY + 1, "the field with the keyboard is under the pinned bar")
+        XCTAssertGreaterThanOrEqual(field.frame.minY, bar.frame.maxY - 1, "the field with the keyboard is under the navigation bar")
+        XCTAssertGreaterThan(field.frame.height, 10, "the field with the keyboard has no height")
+
+        done.tap()
+        XCTAssertTrue(wait(for: done, toMatch: "exists == false"), "Done did not close the keyboard")
+    }
+
+    @MainActor
+    func testTheFieldBeingTypedIntoStaysAboveTheKeyboardAndTheBar() throws {
+        let app = launch()
+        XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 30), "the workout list never appeared")
+        app.buttons["list.quick"].tap()
+        XCTAssertTrue(app.textViews["quick.exercises"].waitForExistence(timeout: 10), "the quick generate form never opened")
+
+        try checkKeyboardUp(app, field: app.textFields["quick.name"], shot: "20-keyboard-name")
+        try checkKeyboardUp(app, field: app.textFields["quick.rest.seconds"], shot: "21-keyboard-rest")
+        try checkKeyboardUp(app, field: app.textFields["quick.rounds"], shot: "22-keyboard-rounds")
+        // The last field of the form: the form has to scroll it up from under the keyboard.
+        try checkKeyboardUp(app, field: app.textFields["quick.coolDown"], shot: "23-keyboard-cool-down")
+    }
+
+    // MARK: Error states (staged with Debug launch arguments)
+
+    @MainActor
+    func testAStoreThatDoesNotOpenShowsTheErrorScreen() throws {
+        let app = launch(staged: ["-RoundsmithStoreError"])
+        let title = text(app, containing: "Your workouts could not be opened")
+        XCTAssertTrue(title.waitForExistence(timeout: 30), "the store error screen never appeared")
+        XCTAssertTrue(text(app, containing: "Roundsmith has not changed or deleted anything.").exists,
+                      "the error screen does not say that nothing was deleted")
+        let retry = app.buttons["storeError.retry"]
+        XCTAssertTrue(retry.isHittable, "the error screen has no Try again button")
+        XCTAssertFalse(app.buttons["list.quick"].exists, "the error screen offers to make a workout")
+        XCTAssertFalse(app.buttons["empty.starters"].exists, "the error screen offers the starter workouts")
+        shoot(app, "24-store-error")
+
+        // Still failing: Try again leaves the screen as it is.
+        retry.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "Try again on a store that still fails left the error screen")
+    }
+
+    @MainActor
+    func testAListThatCannotBeReadSaysSoAndTryAgainReadsIt() throws {
+        let app = launch(staged: ["-RoundsmithUnreadableList"])
+        let title = text(app, containing: "Your workouts could not be read")
+        XCTAssertTrue(title.waitForExistence(timeout: 30), "the could-not-be-read screen never appeared")
+        XCTAssertFalse(text(app, containing: "No workouts yet").exists, "a list that could not be read is shown as empty")
+        XCTAssertFalse(app.buttons["list.quick"].isEnabled, "a workout can be added to a list that could not be read")
+        shoot(app, "25-list-not-read")
+
+        app.buttons["storeError.retry"].tap()
+        XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 10), "Try again did not show the list")
+        XCTAssertTrue(app.buttons["list.quick"].isEnabled, "the list is back and a workout still cannot be added")
+    }
+
+    @MainActor
+    func testRowsThatCannotBeReadAreShownAndCanOnlyBeDeleted() throws {
+        let app = launch(staged: ["-RoundsmithUnreadableRows"])
+        let week1 = app.buttons["workout.Week 1"]
+        XCTAssertTrue(week1.waitForExistence(timeout: 30), "the workout list never appeared")
+        let damaged = app.descendants(matching: .any)["workout.unreadable.Old favourite"]
+        let newer = app.descendants(matching: .any)["workout.unreadable.From a newer version"]
+        XCTAssertTrue(damaged.waitForExistence(timeout: 5), "the damaged row is not in the list")
+        XCTAssertTrue(newer.exists, "the row from a newer version is not in the list")
+        XCTAssertTrue(damaged.label.contains("This workout's data cannot be read."), "the damaged row says: \(damaged.label)")
+        XCTAssertTrue(newer.label.contains("Made by a newer version of Roundsmith. Update the app to open it."),
+                      "the newer row says: \(newer.label)")
+        shoot(app, "26-unreadable-rows")
+
+        // A tap on such a row starts nothing, and its menu offers no copy.
+        damaged.tap()
+        XCTAssertFalse(app.buttons["player.start"].exists, "a row that cannot be read started the player")
+        app.buttons["workout.menu.Old favourite"].tap()
+        let delete = app.buttons["Delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "the damaged row's menu did not open")
+        XCTAssertFalse(app.buttons["Duplicate"].exists, "a row that cannot be read can be duplicated")
+        shoot(app, "27-unreadable-row-menu")
+
+        delete.tap()
+        let confirm = app.buttons["Delete workout"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Delete did not ask first")
+        shoot(app, "28-unreadable-delete-confirm")
+        confirm.tap()
+        XCTAssertTrue(wait(for: damaged, toMatch: "exists == false"), "the damaged row is still there after Delete")
+        XCTAssertTrue(newer.exists, "Delete removed the other unreadable row too")
+        XCTAssertTrue(week1.exists, "Delete removed a readable workout")
     }
 }

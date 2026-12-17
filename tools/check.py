@@ -90,8 +90,13 @@ STORE_SYMBOLS = (
     r"\bDataStoreConfiguration\b", r"\bNSPersistent\w*", r"\bNSManagedObject\w*",
     r"\bCK(?:Container|Database|Record|SyncEngine)\w*", r"\bNSUbiquitous\w*", r"[Uu]biquit(?:y|ous)\w*",
 )
-# Calls that wipe a whole store.
-STORE_WIPE_SYMBOLS = (r"\bdeleteAllData\b", r"\.erase\s*\(", r"\bdestroyPersistentStore\b")
+# Calls that wipe a whole store. `.erase` with or without a call, so a reference to the method counts.
+STORE_WIPE_SYMBOLS = (
+    r"\bdeleteAllData\b", r"\.erase\b", r"\bdestroyPersistentStore\b", r"\bdelete\s*\(\s*model\s*:",
+)
+# File calls that could delete, move or overwrite the store file. The app writes no file of its own (the
+# store is SwiftData's), so its code names none of them; the test targets use them on temporary folders.
+STORE_FILE_SYMBOLS = (r"\bremoveItem\b", r"\bmoveItem\b", r"\breplaceItem\w*", r"\bwrite\s*\(\s*to\s*:")
 # APIs on Apple's required-reason list. The privacy manifest declares none, so the app's code names none.
 # A tripwire, not a proof: it knows these spellings only.
 REQUIRED_REASON_SYMBOLS = (
@@ -721,6 +726,82 @@ def swift_code(line: str) -> str:
     return line
 
 
+def swift_bare(text: str) -> list[str]:
+    """The lines of a Swift file with comments (`//` and `/* */`, nested too) and the contents of string
+    literals taken out, so a word in a comment or in a string does not count as code. Code inside a
+    string's `\\( )` stays. Line numbers are kept. Raw strings (`#"..."#`) are not understood."""
+    out: list[str] = []
+    stack: list[list] = []  # ["str", multiline] or ["interp", depth]; empty means plain code
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if stack and stack[-1][0] == "str":
+            multiline = stack[-1][1]
+            if text.startswith("\\(", i):
+                stack.append(["interp", 1])
+                out.append(" ")
+                i += 2
+            elif ch == "\\":
+                if text[i + 1:i + 2] == "\n":
+                    out.append("\n")
+                i += 2
+            elif multiline and text.startswith('"""', i):
+                stack.pop()
+                out.append('"')
+                i += 3
+            elif ch == '"' and not multiline:
+                stack.pop()
+                out.append('"')
+                i += 1
+            elif ch == "\n":
+                if not multiline:
+                    stack.pop()  # a string that was never closed ends with its line
+                out.append("\n")
+                i += 1
+            else:
+                i += 1
+            continue
+        if text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            depth = 1
+            i += 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif text.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(" ")
+        elif text.startswith('"""', i):
+            stack.append(["str", True])
+            out.append('"')
+            i += 3
+        elif ch == '"':
+            stack.append(["str", False])
+            out.append('"')
+            i += 1
+        else:
+            if stack and ch == "(":
+                stack[-1][1] += 1
+            elif stack and ch == ")":
+                stack[-1][1] -= 1
+                if stack[-1][1] == 0:
+                    stack.pop()
+                    out.append(" ")
+                    i += 1
+                    continue
+            out.append(ch)
+            i += 1
+    return "".join(out).split("\n")
+
+
 def rule_no_networking(repo: Repo) -> list[str]:
     fails = []
     symbols = re.compile("|".join(NETWORK_SYMBOLS))
@@ -942,10 +1023,19 @@ def rule_no_entitlements(repo: Repo) -> list[str]:
 def rule_swiftdata_local(repo: Repo) -> list[str]:
     """SwiftData containers and configurations are made in one file, and there every configuration says
     `cloudKitDatabase: .none`. The no-entitlements rule is the real lock (without an iCloud container
-    nothing can sync); this is the second, so adding the entitlement later would still sync nothing."""
+    nothing can sync); this is the second, so adding the entitlement later would still sync nothing.
+    In the factory file the words are counted in code only: not in a comment, not inside a string."""
     fails = []
     sources = repo.under("App/", ".swift")
     for path in sources:
+        bare = swift_bare(repo.files[path])
+        if path != STORE_FACTORY:
+            whole = "\n".join(bare)
+            for m in re.finditer(r"\.init\s*\(\s*for\s*:", whole):
+                if "\n" in m.group(0):
+                    number = whole.count("\n", 0, m.start()) + 1
+                    fails.append(f"{path}:{number}: `.init(` with `for:` on a later line can make a container with "
+                                 f"a default (iCloud) configuration; make stores in {STORE_FACTORY}")
         for number, line in enumerate(repo.files[path].splitlines(), 1):
             code = swift_code(line)
             if path != STORE_FACTORY:
@@ -966,6 +1056,7 @@ def rule_swiftdata_local(repo: Repo) -> list[str]:
                     fails.append(f"{path}:{number}: `.init(for:` can make a container with a default (iCloud) "
                                  f"configuration; make stores in {STORE_FACTORY}")
                 continue
+            code = bare[number - 1] if number <= len(bare) else ""
             words = len(re.findall(r"\bModelConfiguration\b", code))
             calls = len(re.findall(r"\bModelConfiguration\(", code))
             local = len(re.findall(r"\bcloudKitDatabase:\s*\.none\b", code))
@@ -979,7 +1070,7 @@ def rule_swiftdata_local(repo: Repo) -> list[str]:
                 if "migrationPlan:" not in code or "configurations:" not in code:
                     fails.append(f"{path}:{number}: `ModelContainer(` needs `migrationPlan:` and `configurations:` "
                                  "on the same line; without a configuration it gets a default (iCloud) one")
-                if "[]" in code:
+                if re.search(r"\[\s*\]", code):
                     fails.append(f"{path}:{number}: `ModelContainer(` with `[]`: an empty list of configurations "
                                  "gives a default (iCloud) one")
             if re.search(r"\.init\s*\(", code):
@@ -994,9 +1085,14 @@ def rule_swiftdata_local(repo: Repo) -> list[str]:
 
 
 def rule_no_store_wipe(repo: Repo) -> list[str]:
-    return swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"), STORE_WIPE_SYMBOLS,
-                              "deletes every saved workout at once and cannot be undone; a workout is deleted "
-                              "only one at a time, by the user")
+    """No call deletes every saved workout, and the app's own code names no call that could delete, move
+    or overwrite the store file."""
+    fails = swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"), STORE_WIPE_SYMBOLS,
+                               "deletes every saved workout at once and cannot be undone; a workout is deleted "
+                               "only one at a time, by the user")
+    return fails + swift_symbol_fails(repo, repo.under("App/Roundsmith/", ".swift"), STORE_FILE_SYMBOLS,
+                                      "can delete, move or overwrite a file; the app writes no file of its own, "
+                                      "and nothing but SwiftData touches the store file")
 
 
 def text_hash(text: str) -> str:
@@ -1371,6 +1467,22 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a container with an inferred configuration", sub(
             STORE_FACTORY, r"configurations: configuration\)", "configurations: .init(url: url))")),
         ("a container with no configurations", sub(STORE_FACTORY, r"configurations: configuration\)", "configurations: [])")),
+        (".none only in a block comment", sub(
+            STORE_FACTORY, r", cloudKitDatabase: \.none\)", " /* , cloudKitDatabase: .none */)")),
+        (".none only inside a string", sub(
+            STORE_FACTORY, r'ModelConfiguration\("Roundsmith", (.*), cloudKitDatabase: \.none\)',
+            r'ModelConfiguration("cloudKitDatabase: .none", \1)')),
+        (".none only in a block comment on the line above", sub(
+            STORE_FACTORY, r"^(\s*)(let configuration = ModelConfiguration\(.*), cloudKitDatabase: \.none\)$",
+            r"\1/* cloudKitDatabase: .none\n\1*/ \2)")),
+        ("a container with no configurations, spaced", sub(
+            STORE_FACTORY, r"configurations: configuration\)", "configurations: [ ])")),
+        ("an inferred container with for: on the next line", add(
+            "App/Roundsmith/Mutant.swift",
+            "let store = SwiftDataWorkoutStore(container: try .init(\n    for: SavedWorkout.self))\n")),
+        ("an inferred container with a comment before for:", add(
+            "App/Roundsmith/Mutant.swift",
+            "let store = SwiftDataWorkoutStore(container: try .init( // all of it\n    for: SavedWorkout.self))\n")),
         ("a container without the configurations label", sub(STORE_FACTORY, r", configurations: configuration\)", ")")),
         ("a container without the migration plan", sub(STORE_FACTORY, r"migrationPlan: RoundsmithMigrationPlan\.self, ", "")),
         ("an inferred container in the factory", append(
@@ -1407,6 +1519,21 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("erase in a test", add("App/RoundsmithTests/Mutant.swift", "func reset(_ c: ModelContainer) throws { try c.erase () }\n")),
         ("a destroyed Core Data store", add(
             "App/Roundsmith/Mutant.swift", "try coordinator.destroyPersistentStore(at: url, type: .sqlite)\n")),
+        ("erase as a method reference", add(
+            "App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContainer) throws { let wipe = c.erase; try wipe() }\n")),
+        ("every row of a model deleted", add(
+            "App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContext) throws { try c.delete(model: SavedWorkout.self) }\n")),
+        ("every row of a model deleted in a test", add(
+            "App/RoundsmithTests/Mutant.swift", "func reset(_ c: ModelContext) throws { try c.delete (model: SavedWorkout.self) }\n")),
+        ("the store file removed", add(
+            "App/Roundsmith/Storage/Mutant.swift", "func reset(_ url: URL) throws { try FileManager.default.removeItem(at: url) }\n")),
+        ("the store file moved aside", add(
+            "App/Roundsmith/Mutant.swift", "func aside(_ a: URL, _ b: URL) throws { try FileManager.default.moveItem(at: a, to: b) }\n")),
+        ("the store file replaced", add(
+            "App/Roundsmith/Mutant.swift",
+            "func swap(_ a: URL, _ b: URL) throws { _ = try FileManager.default.replaceItemAt(a, withItemAt: b) }\n")),
+        ("the store file overwritten", add(
+            "App/Roundsmith/Storage/Mutant.swift", "func blank(_ url: URL) throws { try Data().write(to: url) }\n")),
     ]),
     ("schema version 1 of the store is frozen", rule_schema_v1_frozen, [
         ("a property added", sub(SCHEMA_V1, r"^(\s*)(var payloadVersion: Int = 1)$", r"\1\2\n\1var note: String = \"\"")),
@@ -1475,9 +1602,20 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "App/Roundsmith/Mutant.swift", "// no ModelConfiguration, no CKContainer, no NSPersistentCloudKitContainer here\nlet x = 1\n")),
         ("a view model built with .init(store:)", add(
             "App/Roundsmith/Mutant.swift", "let model: WorkoutListViewModel = .init(store: store)\n")),
+        ("a view model built with .init( and store: on the next line", add(
+            "App/Roundsmith/Mutant.swift", "let model: WorkoutListViewModel = .init(\n    store: store)\n")),
+        ("a comment and a message in the factory that name the words", append(
+            STORE_FACTORY, "\n/* ModelConfiguration and cloudKitDatabase are named here only */\n"
+            'let storeNote = "ModelConfiguration( without cloudKitDatabase: .none would sync; [] too"\n')),
     ]),
     ("no call wipes the store", rule_no_store_wipe, [
         ("a rollback of the context", add("App/Roundsmith/Storage/Mutant.swift", "func undo(_ c: ModelContext) { c.rollback() }\n")),
+        ("one row deleted", add(
+            "App/Roundsmith/Storage/Mutant.swift", "func drop(_ c: ModelContext, _ row: SavedWorkout) { c.delete(row) }\n")),
+        ("a test that clears its own temporary folder", add(
+            "App/RoundsmithTests/Mutant.swift",
+            "func clean(_ folder: URL) throws {\n    try Data().write(to: folder.appending(path: \"x\"))\n"
+            "    try FileManager.default.removeItem(at: folder)\n}\n")),
     ]),
     ("no required-reason API while the privacy manifest declares none", rule_no_required_reason_api, [
         ("a row's own creation time", add(

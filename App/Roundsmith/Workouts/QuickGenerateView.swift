@@ -66,13 +66,6 @@ struct QuickGenerateView: View {
                     }
                     .accessibilityIdentifier("quick.cancel")
                 }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        focus = nil
-                    }
-                    .accessibilityIdentifier("keyboard.done")
-                }
             }
             .safeAreaInset(edge: .bottom) {
                 actionBar
@@ -91,13 +84,30 @@ struct QuickGenerateView: View {
     // MARK: Parts
 
     /// The live total, what is wrong (after a refused save), and the two ways to save. Pinned to the
-    /// bottom so it is on screen whatever the form is scrolled to.
+    /// bottom so it is on screen whatever the form is scrolled to; with the keyboard up it sits on top of
+    /// the keyboard. While a field has the keyboard it also holds the Done button that closes it (the
+    /// number pad has no key for that). Done is here and not in a keyboard toolbar, so the form has one
+    /// bar above the keyboard, not two.
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(model.summary)
-                .font(.subheadline)
-                .monospacedDigit()
-                .accessibilityIdentifier("quick.summary")
+            HStack {
+                Text(model.summary)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("quick.summary")
+                Spacer(minLength: 8)
+                if focus != nil {
+                    Button("Done") {
+                        focus = nil
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Done, close the keyboard")
+                    .accessibilityIdentifier("keyboard.done")
+                }
+            }
+            // As tall with the Done button as without it, so the bar does not jump when it appears.
+            .frame(minHeight: 34)
             ForEach(model.messages, id: \.self) { message in
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.subheadline)
@@ -158,18 +168,8 @@ struct QuickGenerateView: View {
         }
     }
 
-    /// A number-pad field that keeps digits only.
     private func numberField(_ text: Binding<String>, placeholder: String, label: String, field: Field, id: String) -> some View {
-        TextField(placeholder, text: Binding(
-            get: { text.wrappedValue },
-            set: { text.wrappedValue = QuickForm.digits($0) }
-        ))
-        .keyboardType(.numberPad)
-        .multilineTextAlignment(.trailing)
-        .frame(width: 64)
-        .focused($focus, equals: field)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(id)
+        NumberField(text: text, placeholder: placeholder, label: label, id: id, field: field, focus: $focus)
     }
 
     // MARK: Actions
@@ -178,5 +178,61 @@ struct QuickGenerateView: View {
         guard let workout = model.save() else { return }
         onSaved(workout, start)
         dismiss()
+    }
+}
+
+/// A number-pad field that keeps digits only.
+///
+/// When the field gets the keyboard, everything in it is selected, so typing replaces the old number and
+/// one press of delete clears it. Without that, a tap on a field that holds "30" can leave the caret in
+/// front of the digits: delete then does nothing and typing 45 gives "4530". A second tap in the field
+/// places the caret as usual.
+private struct NumberField: View {
+    @Binding var text: String
+    let placeholder: String
+    let label: String
+    let id: String
+    let field: QuickGenerateView.Field
+    let focus: FocusState<QuickGenerateView.Field?>.Binding
+
+    @State private var selection: TextSelection?
+
+    var body: some View {
+        TextField(
+            text: Binding(get: { text }, set: { text = QuickForm.digits($0) }),
+            selection: $selection,
+            prompt: Text(placeholder),
+            axis: .horizontal
+        ) {
+            Text(label)
+        }
+        .keyboardType(.numberPad)
+        .multilineTextAlignment(.trailing)
+        .frame(width: 64)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+        .focused(focus, equals: field)
+        // Runs again each time the field gets or loses the keyboard; the wait ends early when it does.
+        .task(id: focus.wrappedValue == field) {
+            guard focus.wrappedValue == field else { return }
+            selectAll()
+            // Once more a moment later: the tap that gave the field the keyboard also places a caret,
+            // and that can land after the selection above. Not when the text changed in between.
+            let held = text
+            do {
+                try await Task.sleep(for: .milliseconds(80))
+            } catch {
+                return
+            }
+            if text == held {
+                selectAll()
+            }
+        }
+    }
+
+    private func selectAll() {
+        let held = text
+        guard !held.isEmpty else { return }
+        selection = TextSelection(range: held.startIndex..<held.endIndex)
     }
 }

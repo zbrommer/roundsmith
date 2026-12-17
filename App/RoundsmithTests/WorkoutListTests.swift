@@ -275,4 +275,71 @@ struct AppRootTests {
         root.retry()
         #expect(opens == 3)
     }
+
+    // The error states a UI test stages with a launch argument (Debug builds only).
+
+    @Test func theStoreErrorArgumentEndsOnTheErrorScreen() {
+        let root = AppRoot(open: { StoreFactory.open(memoryLocation()) }, arguments: ["app", UITestStates.storeErrorArgument])
+        guard case .failed(let title, _) = root.state else {
+            Issue.record("the staged store error was shown as the list")
+            return
+        }
+        #expect(title == StoreFactory.openFailedTitle)
+    }
+
+    @Test func theUnreadableListArgumentFailsTheFirstReadOnly() {
+        let root = AppRoot(open: { StoreFactory.open(memoryLocation()) }, arguments: ["app", UITestStates.unreadableListArgument])
+        guard case .ready(let list) = root.state else {
+            Issue.record("the store did not open")
+            return
+        }
+        #expect(list.loadError != nil)
+        #expect(list.rows.isEmpty)
+        list.reload()
+        #expect(list.loadError == nil)
+        #expect(list.rows.count == 9)
+    }
+
+    @Test func theUnreadableRowsArgumentPutsTwoRowsInFrontOfTheStore() throws {
+        let opening = StoreFactory.open(memoryLocation())
+        guard case .ready(let store) = opening else {
+            Issue.record("the store did not open")
+            return
+        }
+        let root = AppRoot(open: { opening }, arguments: ["app", UITestStates.unreadableRowsArgument])
+        guard case .ready(let list) = root.state else {
+            Issue.record("the store did not open")
+            return
+        }
+        #expect(list.rows.count == 11)
+        #expect(list.rows.prefix(2).map(\.name) == [UITestStates.damagedName, UITestStates.newerName])
+        #expect(list.rows.prefix(2).allSatisfy { $0.workout == nil })
+
+        // The staged rows live in front of the store, never in it; deleting one leaves the store alone.
+        #expect(try store.all().count == 9)
+        list.duplicate(list.rows[0].id)
+        #expect(list.errorMessage != nil)
+        list.delete(list.rows[0].id)
+        #expect(list.rows.count == 10)
+        #expect(list.rows[0].name == UITestStates.newerName)
+        #expect(try store.all().count == 9)
+
+        // A real row does not move in among the staged rows, and still moves in the real store.
+        let first = list.rows[1].id
+        list.moveUp(first)
+        #expect(list.rows[1].id == first)
+        list.moveDown(first)
+        #expect(list.rows[2].id == first)
+        #expect(try store.all()[1].id == first)
+    }
+
+    @Test func withoutAnArgumentTheStoreIsNotWrapped() {
+        let root = AppRoot(open: { StoreFactory.open(memoryLocation()) }, arguments: ["app"])
+        guard case .ready(let list) = root.state else {
+            Issue.record("the store did not open")
+            return
+        }
+        #expect(list.rows.count == 9)
+        #expect(list.rows.allSatisfy { $0.workout != nil })
+    }
 }

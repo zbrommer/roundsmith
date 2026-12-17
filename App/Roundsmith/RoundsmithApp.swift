@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import SwiftUI
 
@@ -34,24 +35,42 @@ final class AppRoot {
 
     @ObservationIgnored private let open: () -> StoreOpening
 
-    init(open: @escaping () -> StoreOpening = { StoreFactory.openForLaunch() }) {
+    @ObservationIgnored private let arguments: [String]
+
+    /// `arguments` matter in a Debug build only: a UI test uses them to ask for an error state
+    /// (`UITestStates`). A Release build never reads them.
+    init(
+        open: @escaping () -> StoreOpening = { StoreFactory.openForLaunch() },
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) {
         self.open = open
-        state = Self.launch(open())
+        self.arguments = arguments
+        state = Self.launch(open(), arguments: arguments)
     }
 
     /// Opens the store again after a failure. Opening changes nothing on disk, so trying again is safe.
     /// Once the store is open this does nothing.
     func retry() {
         guard case .failed = state else { return }
-        state = Self.launch(open())
+        state = Self.launch(open(), arguments: arguments)
     }
 
-    private static func launch(_ opening: StoreOpening) -> Launch {
+    private static func launch(_ opening: StoreOpening, arguments: [String]) -> Launch {
+        #if DEBUG
+        if arguments.contains(UITestStates.storeErrorArgument) {
+            return .failed(title: StoreFactory.openFailedTitle, detail: UITestStates.storeErrorDetail)
+        }
+        #endif
         switch opening {
         case .ready(let store):
-            .ready(WorkoutListViewModel(store: store))
+            #if DEBUG
+            if let staged = UITestStates.store(over: store, arguments: arguments) {
+                return .ready(WorkoutListViewModel(store: staged))
+            }
+            #endif
+            return .ready(WorkoutListViewModel(store: store))
         case .failed(let title, let detail):
-            .failed(title: title, detail: detail)
+            return .failed(title: title, detail: detail)
         }
     }
 }
