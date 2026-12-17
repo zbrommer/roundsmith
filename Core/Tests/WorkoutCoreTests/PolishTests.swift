@@ -63,10 +63,12 @@ import Testing
     @Test func aDeletedBlockComesBackInItsPlaceWithItsIdentity() throws {
         let original = draft()
         var edited = original
-        let removal = try #require(edited.delete(original.items[1].id))
+        let removalFound = edited.delete(original.items[1].id)
+        let removal = try #require(removalFound)
         #expect(edited.workout.blocks == [warmUp, coolDown])
         #expect(edited.canRestore(removal))
-        #expect(edited.restore(removal))
+        let result69 = edited.restore(removal)
+        #expect(result69)
         #expect(edited == original)
     }
 
@@ -74,9 +76,11 @@ import Testing
         let original = draft()
         for index in [0, 2] {
             var edited = original
-            let removal = try #require(edited.delete(atOffsets: IndexSet(integer: index)))
+            let removalFound = edited.delete(atOffsets: IndexSet(integer: index))
+            let removal = try #require(removalFound)
             #expect(edited.items.count == 2)
-            #expect(edited.restore(removal))
+            let result79 = edited.restore(removal)
+            #expect(result79)
             #expect(edited == original)
         }
     }
@@ -84,48 +88,59 @@ import Testing
     @Test func severalBlocksDeletedAtOnceComeBackInOrder() throws {
         let original = WorkoutDraft(name: "Many", blocks: [warmUp, intervals, coolDown, warmUp, coolDown])
         var edited = original
-        let removal = try #require(edited.delete(atOffsets: IndexSet([0, 2, 4, 9])))
+        let removalFound = edited.delete(atOffsets: IndexSet([0, 2, 4, 9]))
+        let removal = try #require(removalFound)
         #expect(removal.entries.map(\.index) == [0, 2, 4])
         #expect(edited.workout.blocks == [intervals, warmUp])
-        #expect(edited.restore(removal))
+        let result90 = edited.restore(removal)
+        #expect(result90)
         #expect(edited == original)
     }
 
     @Test func deletingNothingReturnsNothing() {
         var edited = draft()
-        #expect(edited.delete(UUID()) == nil)
-        #expect(edited.delete(atOffsets: IndexSet([7])) == nil)
+        let result96 = edited.delete(UUID())
+        #expect(result96 == nil)
+        let result97 = edited.delete(atOffsets: IndexSet([7]))
+        #expect(result97 == nil)
         #expect(edited == draft())
     }
 
     @Test func aListThatChangedSinceTheDeleteIsNotRestoredInto() throws {
         var edited = draft()
-        let removal = try #require(edited.delete(edited.items[0].id))
+        let removalFound = edited.delete(edited.items[0].id)
+        let removal = try #require(removalFound)
         edited.add(.step(WorkoutDraft.newStep))
         let changed = edited
         #expect(!edited.canRestore(removal))
-        #expect(!edited.restore(removal))
+        let result107 = edited.restore(removal)
+        #expect(!result107)
         #expect(edited == changed)
     }
 
     @Test func aChangedNameDoesNotStandInTheWayOfUndo() throws {
         var edited = draft()
-        let removal = try #require(edited.delete(edited.items[0].id))
+        let removalFound = edited.delete(edited.items[0].id)
+        let removal = try #require(removalFound)
         edited.name = "Legs day"
-        #expect(edited.restore(removal))
+        let result115 = edited.restore(removal)
+        #expect(result115)
         #expect(edited.workout.blocks == [warmUp, intervals, coolDown])
         #expect(edited.name == "Legs day")
     }
 
     @Test func theSummarySaysWhatWasDeleted() throws {
         var first = draft()
-        let step = try #require(first.delete(first.items[0].id))
+        let stepFound = first.delete(first.items[0].id)
+        let step = try #require(stepFound)
         #expect(step.summary == "Deleted “March”")
         var second = draft()
-        let block = try #require(second.delete(second.items[1].id))
+        let blockFound = second.delete(second.items[1].id)
+        let block = try #require(blockFound)
         #expect(block.summary == "Deleted repeat block")
         var third = draft()
-        let two = try #require(third.delete(atOffsets: IndexSet([0, 1])))
+        let twoFound = third.delete(atOffsets: IndexSet([0, 1]))
+        let two = try #require(twoFound)
         #expect(two.summary == "Deleted 2 steps")
     }
 }
