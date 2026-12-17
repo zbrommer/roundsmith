@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct RoundsmithApp: App {
     @State private var root = AppRoot()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -15,6 +16,13 @@ struct RoundsmithApp: App {
                 StoreErrorView(title: title, detail: detail) {
                     root.retry()
                 }
+            }
+        }
+        // A store that did not open is tried again each time the app comes to the front: the first try
+        // may have run before the phone was unlocked, when the file could not be read yet.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                root.retry()
             }
         }
     }
