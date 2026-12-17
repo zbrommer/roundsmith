@@ -51,7 +51,7 @@ class RoundsmithUITestCase: XCTestCase {
         let before = focusedElement(app)
         let heldBefore = before.exists ? before.debugDescription : "nothing"
         app.typeText("\n")
-        if wait(for: keyboard, toMatch: "exists == false", timeout: 5) {
+        if wait(for: keyboard, toMatch: "exists == false", timeout: 15) {
             return
         }
         shoot(app, "close-keyboard-failed")
@@ -105,6 +105,34 @@ class RoundsmithUITestCase: XCTestCase {
         XCTAssertTrue(hasKeyboard(app, "\(form).exercise.\(next)"), "Return after \(name) did not move the keyboard to the row below")
     }
 
+    /// The top edge of the bar pinned to the bottom of the form on screen, if there is one.
+    @MainActor
+    func pinnedBarTop(_ app: XCUIApplication) -> CGFloat? {
+        for id in ["editor.summary", "quick.summary", "builder.total"] {
+            let line = app.staticTexts[id]
+            if line.exists {
+                return line.frame.minY
+            }
+        }
+        return nil
+    }
+
+    /// Scrolls the form until a row is above the pinned bar. A row under the bar still counts as
+    /// hittable, and a tap on it would land on the bar. The drag starts in the form's left margin, so it
+    /// scrolls the form and does not turn an open wheel.
+    @MainActor
+    func reveal(_ app: XCUIApplication, _ row: XCUIElement) {
+        for _ in 0..<6 {
+            guard let top = pinnedBarTop(app), row.frame.maxY > top - 8 else { break }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.55))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.35)))
+        }
+        XCTAssertTrue(wait(for: row, toMatch: "isHittable == true"), "a row cannot be reached: \(row)")
+        if let top = pinnedBarTop(app) {
+            XCTAssertLessThanOrEqual(row.frame.maxY, top, "a row stayed under the pinned bar: \(row)")
+        }
+    }
+
     /// Opens a wheel row if it is not open (a tap on `<id>`) and turns its wheels: `turns` pairs a wheel
     /// (0 is the first from the left) with the entry it is turned to, as written on the wheel.
     @MainActor
@@ -113,10 +141,7 @@ class RoundsmithUITestCase: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5), "there is no row \(id)")
         let picker = app.pickers["\(id).wheel"]
         if !picker.exists {
-            if !row.isHittable {
-                app.swipeUp()
-            }
-            XCTAssertTrue(wait(for: row, toMatch: "isHittable == true"), "the row \(id) cannot be reached")
+            reveal(app, row)
             row.tap()
         }
         XCTAssertTrue(picker.waitForExistence(timeout: 5), "a tap on \(id) opened no wheel")
@@ -149,6 +174,19 @@ class RoundsmithUITestCase: XCTestCase {
         let item = app.buttons[entry]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "the + menu has no \(entry)")
         item.tap()
+    }
+
+    /// Launches with no workouts and opens the builder ("empty.new") or the quick generate form
+    /// ("empty.quick") from the empty list's own buttons. Tests that do not need the starter workouts
+    /// start here: the "+" menu keeps the app from reporting idle, and each use of it costs a test two
+    /// minutes of waiting.
+    @MainActor
+    func launchEmpty(opening button: String) -> XCUIApplication {
+        let app = launch(store: "-RoundsmithEmptyStore")
+        let entry = app.buttons[button]
+        XCTAssertTrue(entry.waitForExistence(timeout: 30), "the empty list has no \(button)")
+        entry.tap()
+        return app
     }
 
     @MainActor

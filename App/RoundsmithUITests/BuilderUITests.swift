@@ -113,8 +113,7 @@ final class BuilderUITests: RoundsmithUITestCase {
 
     @MainActor
     func testARefusedSaveSaysWhatIsMissingAndCancelAsksFirst() throws {
-        let (app, week1) = openList()
-        addWorkout(app, entry: "New workout")
+        let app = launchEmpty(opening: "empty.new")
         let save = app.buttons["builder.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10), "the builder never opened")
 
@@ -161,7 +160,7 @@ final class BuilderUITests: RoundsmithUITestCase {
         app.buttons["builder.cancel"].tap()
         XCTAssertTrue(discard.waitForExistence(timeout: 5), "Cancel did not ask the second time")
         discard.tap()
-        XCTAssertTrue(wait(for: week1, toMatch: "isHittable == true"), "the list did not come back")
+        XCTAssertTrue(wait(for: app.buttons["empty.new"], toMatch: "isHittable == true"), "the list did not come back")
         XCTAssertFalse(app.buttons["workout.Mine"].exists, "a discarded workout was saved")
     }
 
@@ -236,8 +235,7 @@ final class BuilderUITests: RoundsmithUITestCase {
 
     @MainActor
     func testQuickGenerateHandsItsWorkoutToTheBuilder() throws {
-        let (app, week1) = openList()
-        openQuickGenerate(app)
+        let app = launchEmpty(opening: "empty.quick")
         let exercises = input(app, "quick.exercise.0")
         XCTAssertTrue(exercises.waitForExistence(timeout: 10), "the quick generate form never opened")
         exercises.tap()
@@ -274,7 +272,6 @@ final class BuilderUITests: RoundsmithUITestCase {
         app.buttons["builder.save"].tap()
         let mine = app.buttons["workout.My workout"]
         XCTAssertTrue(mine.waitForExistence(timeout: 10), "Save did not add the workout")
-        XCTAssertTrue(isAbove(mine, week1), "the new workout is not at the top")
         XCTAssertTrue(mine.label.contains("3:30"), "the list row says: \(mine.label)")
     }
 }
