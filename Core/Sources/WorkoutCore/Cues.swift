@@ -18,6 +18,12 @@ public struct CueSettings: Codable, Sendable, Equatable {
         self.haptics = haptics
         self.voiceIdentifier = voiceIdentifier
     }
+
+    /// True when a run can make a sound at all. With voice and beeps both off no cue exists, so the
+    /// player starts no audio and nothing keeps the app alive behind a locked screen.
+    public var hasSound: Bool {
+        voice || beeps
+    }
 }
 
 /// What a cue sounds like. The audio layer turns each into samples.
@@ -114,6 +120,36 @@ public enum CuePlan {
             phrases.append(text)
         }
         return phrases
+    }
+
+    /// How long to wait, from a moment inside a step, until no cue is sounding: 0 when none is now.
+    ///
+    /// The player asks this when the voice finished rendering after Start: making the schedule again stops
+    /// whatever is sounding, so it waits for a quiet moment first. A cue may be sounding for `startGuard`
+    /// seconds after the step began (its name, or the beep that stands in for it) and during the last
+    /// `endGuard` seconds (the three countdown beeps, then the next step's cue).
+    ///
+    /// A step shorter than the two guards together has no quiet moment. Then, and whenever the quiet part
+    /// of this step is already over, the answer is the time to the step's end plus `startGuard`: the first
+    /// moment that can be quiet in the next step. The next step's length is not known here, so the caller
+    /// asks again after waiting, and gives up asking after a few rounds.
+    ///
+    /// - Parameters:
+    ///   - elapsed: seconds since the current step began.
+    ///   - remaining: seconds until the current step ends.
+    public static func waitForQuiet(
+        elapsed: TimeInterval,
+        remaining: TimeInterval,
+        startGuard: TimeInterval = 3.0,
+        endGuard: TimeInterval = 3.1
+    ) -> TimeInterval {
+        let sinceStart = max(elapsed, 0)
+        let left = max(remaining, 0)
+        let untilQuiet = max(startGuard - sinceStart, 0)
+        if left - untilQuiet > endGuard {
+            return untilQuiet
+        }
+        return left + startGuard
     }
 
     /// The windows during which other audio is turned down: from `lead` seconds before a sound to `tail`
