@@ -135,6 +135,28 @@ struct BuilderViewModelTests {
         #expect(!model.isDirty)
     }
 
+    @Test func aQuickFormEndsOnceBySaveOrByHandOver() throws {
+        let handed = QuickGenerateViewModel(store: store)
+        handed.form.exercisesText = "Squat"
+        #expect(handed.handOver() == handed.form.workout)
+        #expect(handed.hasEnded)
+        // After the hand-over nothing is saved from the form, and it is not handed over twice.
+        #expect(handed.save() == nil)
+        #expect(handed.handOver() == nil)
+        #expect(try names() == ["Old"])
+
+        let saved = QuickGenerateViewModel(store: store)
+        saved.form.exercisesText = "Squat"
+        #expect(saved.save() != nil)
+        #expect(saved.hasEnded)
+        #expect(saved.handOver() == nil)
+        #expect(try names() == ["My workout", "Old"])
+
+        // A form with problems can still go to the builder, which says what is wrong.
+        let empty = QuickGenerateViewModel(store: store)
+        #expect(empty.handOver() != nil)
+    }
+
     @Test func blocksAreCopiedMovedAndDeleted() throws {
         let model = BuilderViewModel(store: store, starting: frozenWorkout)
         let ids = model.draft.items.map(\.id)

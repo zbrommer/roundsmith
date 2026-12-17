@@ -77,10 +77,11 @@ struct QuickGenerateView: View {
                 // Nothing is saved here: the workout as typed opens in the builder, which saves it.
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Edit steps") {
-                        onDone(.editSteps(model.form.workout))
+                        guard let workout = model.handOver() else { return }
+                        onDone(.editSteps(workout))
                         dismiss()
                     }
-                    .disabled(model.isSaved)
+                    .disabled(model.hasEnded)
                     .accessibilityLabel("Edit steps first")
                     .accessibilityIdentifier("quick.editSteps")
                 }
@@ -138,7 +139,7 @@ struct QuickGenerateView: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("quick.saveAndStart")
             }
-            .disabled(model.isSaved)
+            .disabled(model.hasEnded)
         }
         .padding()
         .background(.bar)

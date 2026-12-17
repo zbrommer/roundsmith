@@ -227,8 +227,19 @@ import Testing
         }
         // Rest 0 means no rest and stays 0.
         let noRest = RepeatBlock(rounds: 1, workSeconds: 20, restSeconds: 0, exercises: ["Hold"])
-        #expect(RepeatForm(noRest).rounds == "1")
         #expect(RepeatForm(noRest).block == noRest)
+
+        // Rounds that equal the number of exercises open as an empty field and go on following them.
+        var following = RepeatForm(RepeatBlock(rounds: 2, workSeconds: 30, restSeconds: 30, exercises: ["Squat", "Lunge"]))
+        #expect(following.rounds == "")
+        #expect(following.block.rounds == 2)
+        let added = following.addExercise()
+        following.exercises[2].name = "Jump"
+        #expect(following.exercises[2].id == added)
+        #expect(following.block == RepeatBlock(rounds: 3, workSeconds: 30, restSeconds: 30, exercises: ["Squat", "Lunge", "Jump"]))
+        // A block with no exercise and one round is the same case.
+        #expect(RepeatForm(RepeatBlock(rounds: 1, workSeconds: 30, restSeconds: 30, exercises: [])).rounds == "")
+        #expect(RepeatForm(RepeatBlock(rounds: 3, workSeconds: 30, restSeconds: 30, exercises: [])).rounds == "3")
     }
 
     @Test func aNewRepeatBlockOpensWithOneEmptyExerciseAndFollowsTheExercises() {
@@ -252,7 +263,7 @@ import Testing
     }
 
     @Test func exercisesMoveAndGo() {
-        var form = RepeatForm(RepeatBlock(rounds: 3, workSeconds: 30, restSeconds: 30, exercises: ["A", "B", "C"]))
+        var form = RepeatForm(RepeatBlock(rounds: 5, workSeconds: 30, restSeconds: 30, exercises: ["A", "B", "C"]))
         let ids = form.exercises.map(\.id)
         form.moveExercises(fromOffsets: IndexSet(integer: 2), toOffset: 0)
         #expect(form.names == ["C", "A", "B"])
@@ -260,7 +271,7 @@ import Testing
         form.deleteExercises(atOffsets: IndexSet(integer: 1))
         #expect(form.names == ["C", "B"])
         // Rounds were written out when the block opened, so they stay.
-        #expect(form.block.rounds == 3)
+        #expect(form.block.rounds == 5)
         form.deleteExercises(atOffsets: IndexSet([0, 1, 5]))
         #expect(form.names.isEmpty)
     }

@@ -224,8 +224,9 @@ public struct StepForm: Sendable, Hashable {
 /// One repeat block as its editor holds it: text in, a `RepeatBlock` out.
 ///
 /// Each exercise is a field of its own with an identity, so the fields can be reordered and deleted. An
-/// empty rounds field means one round per exercise, as in the quick generate form; a new block opens
-/// that way, and a block that already has exercises opens with its number of rounds written out.
+/// empty rounds field means one round per exercise, as in the quick generate form. A block whose rounds
+/// equal its number of exercises opens with the field empty, so it goes on following the exercises
+/// (the placeholder shows the number); any other block opens with its rounds written out.
 public struct RepeatForm: Sendable, Hashable {
     public struct Exercise: Sendable, Hashable, Identifiable {
         public let id: UUID
@@ -245,7 +246,7 @@ public struct RepeatForm: Sendable, Hashable {
     /// A block without exercises opens with one empty field, ready to type in.
     public init(_ block: RepeatBlock) {
         let names = block.exercises.map { $0.trimmedName }
-        rounds = names.isEmpty && block.rounds == 1 ? "" : String(max(block.rounds, 0))
+        rounds = block.rounds == max(names.count, 1) ? "" : String(max(block.rounds, 0))
         work = TimeFields(totalSeconds: block.workSeconds)
         rest = TimeFields(totalSeconds: block.restSeconds)
         exercises = names.isEmpty ? [Exercise(name: "")] : names.map { Exercise(name: $0) }

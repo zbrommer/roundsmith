@@ -163,7 +163,7 @@ struct RepeatEditorView: View {
                 HStack {
                     Text("Exercises")
                     Spacer()
-                    if form.exercises.count > 1 {
+                    if form.exercises.count > 1 || editMode.isEditing {
                         Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
                             withAnimation {
                                 editMode = editMode.isEditing ? .inactive : .active
