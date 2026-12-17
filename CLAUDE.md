@@ -19,14 +19,14 @@ This file is the index: the rules every change keeps, how work is verified, and 
 | Doc | Read it when you… |
 |---|---|
 | `docs/architecture.md` | change the workout model, the timer engine, the audio layer, SwiftData storage, or add a screen |
-| `docs/ci-and-release.md` | touch `.github/workflows/`, `tools/check.py`, the Xcode project, signing, or build a TestFlight upload |
+| `docs/ci-and-release.md` | touch `.github/workflows/`, `tools/check.py`, `tools/app_results.py`, the Xcode project, signing, or build a TestFlight upload |
 
 Both exist; keep them true in the branch that changes what they describe.
 
 ## Repo map
 - `Core/`: Swift package `WorkoutCore`. The workout model (value types), step expansion and the timer engine. Imports Foundation only, so its tests run in seconds on a Linux runner.
 - `App/`: the Xcode project and the app target: SwiftUI views, view models, SwiftData storage, audio, haptics. Depends on `Core/`.
-- `tools/check.py`: the one check command. `pr-check` runs it on every PR and on main. `tools/board.py`: the board tool.
+- `tools/check.py`: the one check command. `pr-check` runs it on every PR and on main. `tools/app_results.py`: decides whether the Mac job's tests passed. `tools/board.py`: the board tool.
 - `.github/workflows/`: `pr-check.yml` (every PR), `ios.yml` (manual: sign and upload to TestFlight).
 - `.claude/`: agents (`engineering`, `reviewer`), skills, `agent-rules.md`.
 - `store/` (private notes, the board's local copy, App Store text): gitignored, never committed. The repo is public, so nothing private goes in a tracked file, a commit message or a PR.
