@@ -139,9 +139,9 @@ struct KeyboardDoneButton: View {
         .buttonStyle(.plain)
         .opacity(isShown ? 1 : 0)
         .disabled(!isShown)
-        .accessibilityHidden(!isShown)
         .accessibilityLabel("Done, close the keyboard")
         .accessibilityIdentifier("keyboard.done")
+        .accessibilityHidden(!isShown)
     }
 }
 

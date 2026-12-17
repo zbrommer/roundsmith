@@ -166,7 +166,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         XCTAssertTrue(wait(for: field, toMatch: "isHittable == true"), "a field cannot be reached: \(field)")
         field.tap()
         let done = app.buttons["keyboard.done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5), "the bar shows no Done button while a field has the keyboard")
+        XCTAssertTrue(wait(for: done, toMatch: Self.doneIsOn, timeout: 5), "the bar shows no Done button while a field has the keyboard")
         let keyboard = app.keyboards.firstMatch
         guard keyboard.waitForExistence(timeout: 5) else {
             shoot(app, shot + "-no-keyboard")
@@ -179,7 +179,9 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         let bar = app.navigationBars["Quick generate"]
         XCTAssertTrue(bar.exists, "the form has no navigation bar")
         XCTAssertTrue(save.isHittable, "Save and start cannot be pressed while the keyboard is up")
-        XCTAssertTrue(done.isHittable, "Done cannot be pressed while the keyboard is up")
+        XCTAssertLessThanOrEqual(done.frame.maxY, keyboard.frame.minY + 1, "the keyboard covers the Done button")
+        XCTAssertGreaterThanOrEqual(done.frame.height, 44, "the Done button's touch area is under 44 points")
+        XCTAssertGreaterThanOrEqual(save.frame.minY - done.frame.maxY, 10, "Done sits too close to Save and start")
         XCTAssertLessThanOrEqual(save.frame.maxY, keyboard.frame.minY + 1, "the keyboard covers the Save buttons")
         XCTAssertTrue(field.isHittable, "the field with the keyboard is covered")
         XCTAssertLessThanOrEqual(field.frame.maxY, summary.frame.minY + 1, "the field with the keyboard is under the pinned bar")

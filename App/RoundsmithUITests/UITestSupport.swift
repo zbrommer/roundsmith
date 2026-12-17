@@ -51,6 +51,11 @@ class RoundsmithUITestCase: XCTestCase {
         closeKeyboard(app)
     }
 
+    /// The Done button of the pinned bar. It is always in the bar; it is switched on only while a field
+    /// has the keyboard.
+    static let doneIsOn = "exists == true AND isEnabled == true"
+    static let doneIsOff = "exists == false OR isEnabled == false"
+
     /// Presses the Done button in the bar above the keyboard, once, so the keyboard does not cover the
     /// next field. When that does not close the keyboard, the failure comes with a screenshot and with
     /// what the Done button and the element holding the keyboard looked like, so the cause can be read
@@ -58,10 +63,10 @@ class RoundsmithUITestCase: XCTestCase {
     @MainActor
     func closeKeyboard(_ app: XCUIApplication) {
         let done = app.buttons["keyboard.done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5), "the keyboard has no Done button")
+        XCTAssertTrue(wait(for: done, toMatch: Self.doneIsOn, timeout: 5), "the bar has no Done button that is switched on")
         let frameAtTap = done.frame
         done.tap()
-        if wait(for: done, toMatch: "exists == false") {
+        if wait(for: done, toMatch: Self.doneIsOff), wait(for: app.keyboards.firstMatch, toMatch: "exists == false", timeout: 5) {
             return
         }
         shoot(app, "close-keyboard-failed")

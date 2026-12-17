@@ -244,6 +244,7 @@ struct BlockSummary: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(step.name)
                     .foregroundStyle(Color.primary)
+                    .multilineTextAlignment(.leading)
                 HStack(spacing: 8) {
                     chip(StepPalette.label(for: step.kind), color: StepPalette.color(for: step.kind))
                     Text(TimeText.clock(step.seconds))
@@ -256,6 +257,7 @@ struct BlockSummary: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(BuilderViewModel.exerciseLine(repeatBlock))
                     .foregroundStyle(Color.primary)
+                    .multilineTextAlignment(.leading)
                 HStack(spacing: 8) {
                     chip("REPEAT", color: StepPalette.color(for: nil))
                     Text(BuilderViewModel.total(of: block))
@@ -264,6 +266,7 @@ struct BlockSummary: View {
                         .foregroundStyle(Color.secondary)
                 }
                 Text(BuilderViewModel.repeatLine(repeatBlock))
+                    .multilineTextAlignment(.leading)
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(Color.secondary)
