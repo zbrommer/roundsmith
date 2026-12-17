@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WorkoutCore
 
-/// The quick generate form. `QuickForm` (WorkoutCore) turns what was typed into a workout and says what is
+/// The quick generate form. `QuickForm` (WorkoutCore) turns what was entered into a workout and says what is
 /// wrong with it; this adds when the problems are shown and the save.
 @MainActor
 @Observable
@@ -38,11 +38,6 @@ final class QuickGenerateViewModel {
     var summary: String {
         let rounds = form.roundCount
         return "\(rounds) \(rounds == 1 ? "round" : "rounds") · \(TimeText.clock(form.workout.totalSeconds)) total"
-    }
-
-    /// What the rounds field shows while it is empty: one round per exercise.
-    var roundsPlaceholder: String {
-        String(max(form.exercises.count, 1))
     }
 
     /// Saves the workout at the top of the list and returns it. Returns nil, and saves nothing, when the

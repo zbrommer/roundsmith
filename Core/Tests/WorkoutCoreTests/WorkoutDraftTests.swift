@@ -153,34 +153,39 @@ import Testing
 }
 
 @Suite struct EditorFormTests {
-    @Test func aTimeSplitsIntoMinutesAndSeconds() {
-        let cases: [(Int, String, String)] = [
-            (0, "", "0"), (7, "", "7"), (45, "", "45"), (60, "1", ""), (90, "1", "30"), (3600, "60", ""), (-5, "", "0"),
-        ]
-        for (total, minutes, seconds) in cases {
-            let fields = TimeFields(totalSeconds: total)
-            #expect(fields.minutes == minutes, "minutes of \(total)")
-            #expect(fields.seconds == seconds, "seconds of \(total)")
-            #expect(fields.totalSeconds == max(total, 0))
-        }
-        // The two fields are added, so 90 in the seconds field is a minute and a half.
-        #expect(TimeFields(minutes: "", seconds: "90").totalSeconds == 90)
-        #expect(TimeFields(minutes: "2", seconds: "75").totalSeconds == 195)
-        #expect(TimeFields().totalSeconds == 0)
-    }
-
     @Test func aStepGoesThroughItsFormUnchanged() {
         for block in frozenVersion1Workout.blocks {
             if case .step(let step) = block {
                 #expect(StepForm(step).step == step)
             }
         }
+        for starter in StarterTemplates.all {
+            for case .step(let step) in starter.blocks {
+                #expect(StepForm(step).step == step)
+            }
+        }
         let tipped = WorkoutStep(name: "March", seconds: 75, kind: .warmUp, tip: "Stand tall")
         let form = StepForm(tipped)
         #expect(form.name == "March")
-        #expect(form.time == TimeFields(minutes: "1", seconds: "15"))
+        #expect(form.seconds == 75)
         #expect(form.tip == "Stand tall")
         #expect(form.step == tipped)
+    }
+
+    @Test func aTimeAboveTheWheelsSurvivesAnEditOfOtherFields() {
+        // Two hours: more than the wheels set. Changing the name, the kind and the tip leaves it alone.
+        let long = WorkoutStep(name: "Long walk", seconds: 7200, kind: .work)
+        var form = StepForm(long)
+        form.name = "Longer walk"
+        form.kind = .coolDown
+        form.tip = "Easy"
+        #expect(form.step == WorkoutStep(name: "Longer walk", seconds: 7200, kind: .coolDown, tip: "Easy"))
+
+        let block = RepeatBlock(rounds: 250, workSeconds: 4000, restSeconds: 3700, exercises: ["Row"])
+        var repeating = RepeatForm(block)
+        #expect(repeating.rounds == 250)
+        repeating.exercises.setName("Ski", for: repeating.exercises.rows[0].id)
+        #expect(repeating.block == RepeatBlock(rounds: 250, workSeconds: 4000, restSeconds: 3700, exercises: ["Ski"]))
     }
 
     @Test func anEmptyNameIsTheKindsNameAndFollowsTheKind() {
@@ -199,25 +204,25 @@ import Testing
         #expect(form.step.name == "Walk it off")
     }
 
-    @Test func whatIsTypedBecomesTheStep() {
+    @Test func whatIsEnteredBecomesTheStep() {
         var form = StepForm(WorkoutDraft.newStep)
         form.name = "Plank"
-        form.time = TimeFields(minutes: "1", seconds: "5")
+        form.seconds = TimeWheel.total(minutes: 1, seconds: 5)
         form.tip = "  Keep your hips level \n"
         #expect(form.step == WorkoutStep(name: "Plank", seconds: 65, kind: .work, tip: "Keep your hips level"))
         form.tip = "   "
         #expect(form.step.tip == nil)
-        form.time = TimeFields()
+        form.seconds = 0
         #expect(form.step.seconds == 0)
     }
 
     @Test func aRepeatBlockGoesThroughItsFormUnchanged() {
         let block = RepeatBlock(rounds: 4, workSeconds: 30, restSeconds: 90, exercises: ["Squat", "Push-up"])
         let form = RepeatForm(block)
-        #expect(form.rounds == "4")
-        #expect(form.work == TimeFields(minutes: "", seconds: "30"))
-        #expect(form.rest == TimeFields(minutes: "1", seconds: "30"))
-        #expect(form.exercises.map(\.name) == ["Squat", "Push-up"])
+        #expect(form.rounds == 4)
+        #expect(form.workSeconds == 30)
+        #expect(form.restSeconds == 90)
+        #expect(form.exercises.rows.map(\.name) == ["Squat", "Push-up"])
         #expect(form.block == block)
 
         for starter in StarterTemplates.all {
@@ -229,50 +234,46 @@ import Testing
         let noRest = RepeatBlock(rounds: 1, workSeconds: 20, restSeconds: 0, exercises: ["Hold"])
         #expect(RepeatForm(noRest).block == noRest)
 
-        // Rounds that equal the number of exercises open as an empty field and go on following them.
+        // Rounds that equal the number of exercises open as "one per exercise" and go on following them.
         var following = RepeatForm(RepeatBlock(rounds: 2, workSeconds: 30, restSeconds: 30, exercises: ["Squat", "Lunge"]))
-        #expect(following.rounds == "")
+        #expect(following.rounds == nil)
         #expect(following.block.rounds == 2)
-        let added = following.addExercise()
-        following.exercises[2].name = "Jump"
-        #expect(following.exercises[2].id == added)
+        let added = following.exercises.add()
+        following.exercises.setName("Jump", for: added)
         #expect(following.block == RepeatBlock(rounds: 3, workSeconds: 30, restSeconds: 30, exercises: ["Squat", "Lunge", "Jump"]))
         // A block with no exercise and one round is the same case.
-        #expect(RepeatForm(RepeatBlock(rounds: 1, workSeconds: 30, restSeconds: 30, exercises: [])).rounds == "")
-        #expect(RepeatForm(RepeatBlock(rounds: 3, workSeconds: 30, restSeconds: 30, exercises: [])).rounds == "3")
+        #expect(RepeatForm(RepeatBlock(rounds: 1, workSeconds: 30, restSeconds: 30, exercises: [])).rounds == nil)
+        #expect(RepeatForm(RepeatBlock(rounds: 3, workSeconds: 30, restSeconds: 30, exercises: [])).rounds == 3)
     }
 
     @Test func aNewRepeatBlockOpensWithOneEmptyExerciseAndFollowsTheExercises() {
         var form = RepeatForm(WorkoutDraft.newRepeat)
-        #expect(form.rounds == "")
-        #expect(form.exercises.map(\.name) == [""])
+        #expect(form.rounds == nil)
+        #expect(form.exercises.rows.map(\.name) == [""])
         #expect(form.block == WorkoutDraft.newRepeat)
 
-        form.exercises[0].name = " Squat "
-        let second = form.addExercise()
-        #expect(form.exercises.last?.id == second)
-        form.exercises[1].name = "Lunge"
-        form.addExercise()
-        // The empty third field is left out; one round per exercise while rounds is empty.
+        form.exercises.setName(" Squat ", for: form.exercises.rows[0].id)
+        let second = form.exercises.add()
+        #expect(form.exercises.rows.last?.id == second)
+        form.exercises.setName("Lunge", for: second)
+        form.exercises.add()
+        // The empty third row is left out; one round per exercise while no rounds are set.
         #expect(form.block == RepeatBlock(rounds: 2, workSeconds: 30, restSeconds: 30, exercises: ["Squat", "Lunge"]))
 
-        form.rounds = "6"
+        form.rounds = 6
         #expect(form.block.rounds == 6)
-        form.rounds = "0"
-        #expect(form.block.rounds == 0)
+        // Back to one per exercise.
+        form.rounds = nil
+        #expect(form.block.rounds == 2)
     }
 
-    @Test func exercisesMoveAndGo() {
+    @Test func roundsThatWereSetStayWhenExercisesGo() {
         var form = RepeatForm(RepeatBlock(rounds: 5, workSeconds: 30, restSeconds: 30, exercises: ["A", "B", "C"]))
-        let ids = form.exercises.map(\.id)
-        form.moveExercises(fromOffsets: IndexSet(integer: 2), toOffset: 0)
-        #expect(form.names == ["C", "A", "B"])
-        #expect(form.exercises.map(\.id) == [ids[2], ids[0], ids[1]])
-        form.deleteExercises(atOffsets: IndexSet(integer: 1))
-        #expect(form.names == ["C", "B"])
-        // Rounds were written out when the block opened, so they stay.
+        form.exercises.move(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        form.exercises.delete(atOffsets: IndexSet(integer: 1))
+        #expect(form.block == RepeatBlock(rounds: 5, workSeconds: 30, restSeconds: 30, exercises: ["C", "B"]))
+        form.exercises.delete(atOffsets: IndexSet([0, 1, 5]))
+        #expect(form.block.exercises.isEmpty)
         #expect(form.block.rounds == 5)
-        form.deleteExercises(atOffsets: IndexSet([0, 1, 5]))
-        #expect(form.names.isEmpty)
     }
 }

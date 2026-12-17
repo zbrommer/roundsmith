@@ -26,6 +26,7 @@ struct BuilderView: View {
             List {
                 Section("Name") {
                     TextField("Workout name", text: $model.draft.name)
+                        .submitLabel(.done)
                         .focused($nameFocused)
                         .accessibilityIdentifier("builder.name")
                     ForEach(model.workoutMessages, id: \.self) { message in
@@ -73,6 +74,7 @@ struct BuilderView: View {
                 }
             }
             .environment(\.editMode, $editMode)
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle(model.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -89,7 +91,9 @@ struct BuilderView: View {
             .safeAreaInset(edge: .bottom) {
                 actionBar
             }
-            .confirmationDialog("Discard changes?", isPresented: $asksDiscard, titleVisibility: .visible) {
+            // An alert, not a confirmation dialog: a dialog can be drawn as a popover that shows only the
+            // destructive choice, and both choices have to be on screen.
+            .alert("Discard changes?", isPresented: $asksDiscard) {
                 Button("Discard changes", role: .destructive) {
                     dismiss()
                 }
@@ -168,19 +172,14 @@ struct BuilderView: View {
     }
 
     /// The live total, how many problems stand in the way (after a refused save) and Save. Pinned to the
-    /// bottom, on top of the keyboard when it is up, with the button that closes the keyboard.
+    /// bottom, on top of the keyboard when it is up. Nothing in it closes the keyboard: Return does, and
+    /// so does dragging the list.
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(model.totalLine)
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .accessibilityIdentifier("builder.total")
-                Spacer(minLength: 8)
-                KeyboardDoneButton(isShown: nameFocused) {
-                    nameFocused = false
-                }
-            }
+            Text(model.totalLine)
+                .font(.subheadline)
+                .monospacedDigit()
+                .accessibilityIdentifier("builder.total")
             if let problems = model.problemLine {
                 IssueLabel(message: problems, id: "builder.problems")
             }

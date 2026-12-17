@@ -124,7 +124,7 @@ struct BuilderViewModelTests {
 
     @Test func aWorkoutFromTheQuickFormIsUnsavedWorkFromTheStart() throws {
         let list = WorkoutListViewModel(store: store)
-        let quick = QuickForm(name: "Quick", exercisesText: "Squat\nLunge").workout
+        let quick = QuickForm(name: "Quick", exercises: ["Squat", "Lunge"]).workout
         let model = list.makeBuilder(starting: quick)
         #expect(model.title == "New workout")
         #expect(model.origin == .unsaved)
@@ -137,7 +137,7 @@ struct BuilderViewModelTests {
 
     @Test func aQuickFormEndsOnceBySaveOrByHandOver() throws {
         let handed = QuickGenerateViewModel(store: store)
-        handed.form.exercisesText = "Squat"
+        handed.form.exercises = ExerciseList(["Squat"])
         #expect(handed.handOver() == handed.form.workout)
         #expect(handed.hasEnded)
         // After the hand-over nothing is saved from the form, and it is not handed over twice.
@@ -146,7 +146,7 @@ struct BuilderViewModelTests {
         #expect(try names() == ["Old"])
 
         let saved = QuickGenerateViewModel(store: store)
-        saved.form.exercisesText = "Squat"
+        saved.form.exercises = ExerciseList(["Squat"])
         #expect(saved.save() != nil)
         #expect(saved.hasEnded)
         #expect(saved.handOver() == nil)

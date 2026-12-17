@@ -17,52 +17,58 @@ struct QuickGenerateView: View {
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focus: Field?
+    /// The id of the one wheel row that is open, if any.
+    @State private var openWheel: String?
 
     nonisolated enum Field: Hashable {
-        case name, exercises, workMinutes, workSeconds, restMinutes, restSeconds, rounds, warmUp, coolDown
+        case name
+        case exercise(UUID)
     }
 
     var body: some View {
         NavigationStack {
-            Form {
+            WheelForm(open: openWheel) {
                 Section("Name") {
                     TextField("Workout name", text: $model.form.name)
+                        .submitLabel(.done)
                         .focused($focus, equals: .name)
                         .accessibilityIdentifier("quick.name")
                 }
                 Section {
-                    TextEditor(text: $model.form.exercisesText)
-                        .frame(minHeight: 110)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .exercises)
-                        .accessibilityLabel("Exercises, one per line")
-                        .accessibilityIdentifier("quick.exercises")
+                    ExerciseRows(list: $model.form.exercises, focus: $focus, field: { Field.exercise($0) }, id: "quick")
                 } header: {
                     Text("Exercises")
                 } footer: {
-                    Text("One per line. Round 1 uses the first exercise, round 2 the second; the list starts over when it runs out.")
+                    Text("Drag the handles to change the order. Round 1 uses the first exercise, round 2 the second; the list starts over when it runs out.")
                 }
                 Section {
-                    TimeRow(title: "Work", minutes: $model.form.workMinutes, seconds: $model.form.workSeconds,
-                            minutesField: Field.workMinutes, secondsField: Field.workSeconds, focus: $focus, id: "quick.work")
-                    TimeRow(title: "Rest", minutes: $model.form.restMinutes, seconds: $model.form.restSeconds,
-                            minutesField: Field.restMinutes, secondsField: Field.restSeconds, focus: $focus, id: "quick.rest")
-                    NumberRow(title: "Rounds", text: $model.form.rounds, placeholder: model.roundsPlaceholder, unit: nil,
-                              field: Field.rounds, focus: $focus, id: "quick.rounds")
+                    TimeRow(title: "Work", seconds: $model.form.workSeconds, id: "quick.work", open: $openWheel)
+                    TimeRow(title: "Rest", seconds: $model.form.restSeconds, id: "quick.rest", zeroText: "No rest", open: $openWheel)
+                    RoundsRow(rounds: $model.form.rounds, exerciseCount: model.form.exercises.names.count,
+                              id: "quick.rounds", open: $openWheel)
                 } header: {
                     Text("Timing")
                 } footer: {
-                    Text("Rest 0 means no rest between rounds. Leave rounds empty for one round per exercise.")
+                    Text("Tap a row to set it with the wheel.")
                 }
-                Section {
-                    NumberRow(title: "Warm-up", text: $model.form.warmUpMinutes, placeholder: "0", unit: "min",
-                              field: Field.warmUp, focus: $focus, id: "quick.warmUp")
-                    NumberRow(title: "Cool-down", text: $model.form.coolDownMinutes, placeholder: "0", unit: "min",
-                              field: Field.coolDown, focus: $focus, id: "quick.coolDown")
-                } header: {
-                    Text("Optional")
-                } footer: {
-                    Text("0 or empty means none.")
+                Section("Optional") {
+                    TimeRow(title: "Warm-up", seconds: $model.form.warmUpSeconds, id: "quick.warmUp", zeroText: "None", open: $openWheel)
+                    TimeRow(title: "Cool-down", seconds: $model.form.coolDownSeconds, id: "quick.coolDown", zeroText: "None", open: $openWheel)
+                }
+            }
+            // Always in edit mode, which is what puts a drag handle on every exercise row.
+            .environment(\.editMode, .constant(.active))
+            .scrollDismissesKeyboard(.immediately)
+            // One thing at a time: an open wheel closes when a field takes the keyboard, and the
+            // keyboard closes when a wheel opens.
+            .onChange(of: focus) { _, field in
+                if field != nil {
+                    openWheel = nil
+                }
+            }
+            .onChange(of: openWheel) { _, wheel in
+                if wheel != nil {
+                    focus = nil
                 }
             }
             .navigationTitle("Quick generate")
@@ -104,20 +110,13 @@ struct QuickGenerateView: View {
 
     /// The live total, what is wrong (after a refused save), and the two ways to save. Pinned to the
     /// bottom so it is on screen whatever the form is scrolled to; with the keyboard up it sits on top of
-    /// the keyboard. It also holds the Done button that closes the keyboard (`KeyboardDoneButton`), in
-    /// this bar and not in a keyboard toolbar, so the form has one bar above the keyboard, not two.
+    /// the keyboard. Nothing in it closes the keyboard: Return does, and so does dragging the form.
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(model.summary)
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .accessibilityIdentifier("quick.summary")
-                Spacer(minLength: 8)
-                KeyboardDoneButton(isShown: focus != nil) {
-                    focus = nil
-                }
-            }
+            Text(model.summary)
+                .font(.subheadline)
+                .monospacedDigit()
+                .accessibilityIdentifier("quick.summary")
             ForEach(model.messages, id: \.self) { message in
                 IssueLabel(message: message, id: "quick.issue")
             }

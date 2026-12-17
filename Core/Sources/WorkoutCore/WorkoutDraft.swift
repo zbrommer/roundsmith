@@ -161,49 +161,22 @@ public struct WorkoutDraft: Sendable, Hashable {
     }
 }
 
-/// A time as the two number fields of a form hold it.
-public struct TimeFields: Sendable, Hashable {
-    public var minutes: String
-    public var seconds: String
-
-    public init(minutes: String = "", seconds: String = "") {
-        self.minutes = minutes
-        self.seconds = seconds
-    }
-
-    /// 90 is "1" and "30", 60 is "1" and an empty seconds field, 45 is an empty minutes field and "45",
-    /// 0 (or less) is an empty minutes field and "0".
-    public init(totalSeconds: Int) {
-        let total = max(totalSeconds, 0)
-        let whole = total / 60
-        let rest = total % 60
-        minutes = whole > 0 ? String(whole) : ""
-        seconds = rest > 0 || whole == 0 ? String(rest) : ""
-    }
-
-    /// The two fields added together, as `QuickForm.seconds(minutes:seconds:)` does: 90 in the seconds
-    /// field is a minute and a half.
-    public var totalSeconds: Int {
-        QuickForm.seconds(minutes: minutes, seconds: seconds)
-    }
-}
-
-/// One step as its editor holds it: text in, a `WorkoutStep` out.
+/// One step as its editor holds it: a `WorkoutStep` out.
 ///
 /// An empty name field means the kind's own name ("Warm-up", "Work", "Rest", "Cool-down"), which the
 /// field shows as its placeholder; a step that has that name opens with the field empty, so the name
-/// follows the kind until the user types one.
+/// follows the kind until the user types one. The time is whole seconds, set with wheels (`TimeWheel`).
 public struct StepForm: Sendable, Hashable {
     public var name: String
     public var kind: StepKind
-    public var time: TimeFields
+    public var seconds: Int
     public var tip: String
 
     public init(_ step: WorkoutStep) {
         let trimmed = step.name.trimmedName
         name = trimmed == step.kind.defaultName ? "" : trimmed
         kind = step.kind
-        time = TimeFields(totalSeconds: step.seconds)
+        seconds = step.seconds
         tip = step.tip ?? ""
     }
 
@@ -214,71 +187,38 @@ public struct StepForm: Sendable, Hashable {
         let trimmedTip = tip.trimmedName
         return WorkoutStep(
             name: trimmedName.isEmpty ? kind.defaultName : trimmedName,
-            seconds: time.totalSeconds,
+            seconds: seconds,
             kind: kind,
             tip: trimmedTip.isEmpty ? nil : trimmedTip
         )
     }
 }
 
-/// One repeat block as its editor holds it: text in, a `RepeatBlock` out.
+/// One repeat block as its editor holds it: a `RepeatBlock` out.
 ///
-/// Each exercise is a field of its own with an identity, so the fields can be reordered and deleted. An
-/// empty rounds field means one round per exercise, as in the quick generate form. A block whose rounds
-/// equal its number of exercises opens with the field empty, so it goes on following the exercises
-/// (the placeholder shows the number); any other block opens with its rounds written out.
+/// The exercises are rows (`ExerciseList`). `rounds` is a number, or `nil` for one round per exercise,
+/// as in the quick generate form. A block whose rounds equal its number of exercises opens with `nil`,
+/// so it goes on following the exercises; any other block opens with its rounds as they are.
 public struct RepeatForm: Sendable, Hashable {
-    public struct Exercise: Sendable, Hashable, Identifiable {
-        public let id: UUID
-        public var name: String
+    public var rounds: Int?
+    public var workSeconds: Int
+    public var restSeconds: Int
+    public var exercises: ExerciseList
 
-        public init(id: UUID = UUID(), name: String) {
-            self.id = id
-            self.name = name
-        }
-    }
-
-    public var rounds: String
-    public var work: TimeFields
-    public var rest: TimeFields
-    public var exercises: [Exercise]
-
-    /// A block without exercises opens with one empty field, ready to type in.
+    /// A block without exercises opens with one empty row, ready to type in.
     public init(_ block: RepeatBlock) {
-        let names = block.exercises.map { $0.trimmedName }
-        rounds = block.rounds == max(names.count, 1) ? "" : String(max(block.rounds, 0))
-        work = TimeFields(totalSeconds: block.workSeconds)
-        rest = TimeFields(totalSeconds: block.restSeconds)
-        exercises = names.isEmpty ? [Exercise(name: "")] : names.map { Exercise(name: $0) }
+        exercises = ExerciseList(block.exercises)
+        rounds = block.rounds == max(exercises.names.count, 1) ? nil : block.rounds
+        workSeconds = block.workSeconds
+        restSeconds = block.restSeconds
     }
 
-    /// The exercise names: trimmed, empty fields left out.
-    public var names: [String] {
-        exercises.map { $0.name.trimmedName }.filter { !$0.isEmpty }
-    }
-
-    /// The rounds typed, or one per exercise (at least 1) while the field is empty.
+    /// The rounds set, or one per exercise (at least 1) while none are set.
     public var roundCount: Int {
-        QuickForm.digits(rounds).isEmpty ? max(names.count, 1) : QuickForm.number(rounds)
+        rounds ?? max(exercises.names.count, 1)
     }
 
     public var block: RepeatBlock {
-        RepeatBlock(rounds: roundCount, workSeconds: work.totalSeconds, restSeconds: rest.totalSeconds, exercises: names)
-    }
-
-    /// Adds an empty exercise field at the end and returns its id.
-    @discardableResult
-    public mutating func addExercise() -> UUID {
-        let exercise = Exercise(name: "")
-        exercises.append(exercise)
-        return exercise.id
-    }
-
-    public mutating func deleteExercises(atOffsets offsets: IndexSet) {
-        exercises = exercises.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
-    }
-
-    public mutating func moveExercises(fromOffsets offsets: IndexSet, toOffset: Int) {
-        exercises = exercises.moving(fromOffsets: offsets, toOffset: toOffset)
+        RepeatBlock(rounds: roundCount, workSeconds: workSeconds, restSeconds: restSeconds, exercises: exercises.names)
     }
 }

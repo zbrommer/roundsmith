@@ -10,38 +10,41 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         XCTAssertTrue(week1.waitForExistence(timeout: 30), "the workout list never appeared")
 
         openQuickGenerate(app)
-        let exercises = app.textViews["quick.exercises"]
-        XCTAssertTrue(exercises.waitForExistence(timeout: 10), "the quick generate form never opened")
+        let first = input(app, "quick.exercise.0")
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the quick generate form never opened")
         let summary = app.staticTexts["quick.summary"]
         XCTAssertEqual(summary.label, "1 round · 0:30 total")
+        let rounds = app.buttons["quick.rounds"]
+        XCTAssertEqual(rounds.label, "Rounds, 1 · one per exercise")
         shoot(app, "10-quick-form")
 
-        exercises.tap()
-        app.typeText("Squat\nLunge")
+        // One row per exercise: Return goes to a new row below, and Return on the empty last row closes
+        // the keyboard.
+        first.tap()
+        typeExercise(app, "Squat", form: "quick", thenRow: 1)
+        typeExercise(app, "Lunge", form: "quick", thenRow: 2)
         closeKeyboard(app)
-        // Work and Rest both hold "30". Work: tap and type over it; two exercises and no round count are
-        // two rounds, 2 x 45 + 30 = 120 s. Rest: tap, one delete (which clears the selected number), then
-        // type. With 3 rounds: 3 x 45 + 2 x 15 = 165 s.
-        let work = app.textFields["quick.work.seconds"]
-        let rest = app.textFields["quick.rest.seconds"]
-        XCTAssertEqual(work.value as? String, "30")
-        XCTAssertEqual(rest.value as? String, "30")
-        type(app, "45", into: work)
-        XCTAssertEqual(work.value as? String, "45", "typing into Work seconds did not replace the 30")
+        XCTAssertEqual(first.value as? String, "Squat")
+        XCTAssertEqual(input(app, "quick.exercise.1").value as? String, "Lunge")
+        XCTAssertTrue(wait(for: rounds, toMatch: "label == %@", "Rounds, 2 · one per exercise"),
+                      "the rounds did not follow the exercises: \(rounds.label)")
+
+        // Times are set with wheels, and no keyboard comes up for them. Work 45 s: two exercises, one
+        // round each, 2 x 45 + 30 = 120 s. Rest 15 s and 3 rounds: 3 x 45 + 2 x 15 = 165 s.
+        let work = app.buttons["quick.work"]
+        XCTAssertEqual(work.label, "Work, 30 sec")
+        setWheel(app, "quick.work", [(1, "45 sec")])
+        XCTAssertTrue(wait(for: work, toMatch: "label == %@", "Work, 45 sec"), "the Work row did not follow its wheel: \(work.label)")
         XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "2 rounds · 2:00 total"),
-                      "the total did not follow Work seconds: \(summary.label)")
-        type(app, XCUIKeyboardKey.delete.rawValue + "15", into: rest)
-        XCTAssertEqual(rest.value as? String, "15", "delete and typing in Rest seconds did not replace the 30")
-        type(app, "3", into: app.textFields["quick.rounds"])
+                      "the total did not follow the Work wheel: \(summary.label)")
+        shoot(app, "11-quick-wheel-open")
+        setWheel(app, "quick.rest", [(1, "15 sec")])
+        XCTAssertFalse(app.pickers["quick.work.wheel"].exists, "two wheel rows are open at once")
+        setWheel(app, "quick.rounds", [(0, "3 rounds")])
+        XCTAssertTrue(wait(for: rounds, toMatch: "label == %@", "Rounds, 3"), "the Rounds row did not follow its wheel: \(rounds.label)")
         XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "3 rounds · 2:45 total"),
                       "the total did not follow the form: \(summary.label)")
         shoot(app, "11-quick-form-filled")
-
-        // A field typed into once is replaced the same way the second time.
-        type(app, "50", into: work)
-        XCTAssertEqual(work.value as? String, "50", "typing into Work seconds a second time did not replace the 45")
-        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "3 rounds · 3:00 total"),
-                      "the total did not follow the second edit: \(summary.label)")
 
         app.buttons["quick.saveAndStart"].tap()
         let start = app.buttons["player.start"]
@@ -49,7 +52,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         XCTAssertEqual(app.staticTexts["player.kind"].label, "WORK")
         XCTAssertEqual(app.staticTexts["player.stepName"].label, "Squat")
         XCTAssertEqual(app.staticTexts["player.round"].label, "Round 1 of 3")
-        XCTAssertEqual(app.staticTexts["player.countdown"].label, "50 seconds left in this step")
+        XCTAssertEqual(app.staticTexts["player.countdown"].label, "45 seconds left in this step")
         XCTAssertEqual(app.staticTexts["player.next"].label, "Next: Rest")
         shoot(app, "12-quick-started")
 
@@ -80,8 +83,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         shoot(app, "14-quick-form-problem")
 
         // One exercise: the problem goes, Save closes the form and the workout is in the list, not running.
-        let exercises = app.textViews["quick.exercises"]
-        exercises.tap()
+        input(app, "quick.exercise.0").tap()
         app.typeText("Plank")
         XCTAssertTrue(wait(for: issue, toMatch: "exists == false"), "the problem stayed after it was fixed")
         save.tap()
@@ -154,10 +156,10 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         XCTAssertTrue(app.buttons["workout.Easy day"].exists, "Easy day was not added")
     }
 
-    // MARK: The keyboard
+    // MARK: The keyboard and the wheels
 
     /// With the keyboard up, the field being typed into is on screen between the navigation bar and the
-    /// pinned bar, and the pinned bar (total, Done, Save) is above the keyboard.
+    /// pinned bar, and the pinned bar (total, Save) is above the keyboard.
     @MainActor
     private func checkKeyboardUp(_ app: XCUIApplication, field: XCUIElement, shot: String) throws {
         if !field.isHittable {
@@ -165,8 +167,6 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         }
         XCTAssertTrue(wait(for: field, toMatch: "isHittable == true"), "a field cannot be reached: \(field)")
         field.tap()
-        let done = app.buttons["keyboard.done"]
-        XCTAssertTrue(wait(for: done, toMatch: Self.doneIsOn, timeout: 5), "the bar shows no Done button while a field has the keyboard")
         let keyboard = app.keyboards.firstMatch
         guard keyboard.waitForExistence(timeout: 5) else {
             shoot(app, shot + "-no-keyboard")
@@ -178,31 +178,66 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         let save = app.buttons["quick.saveAndStart"]
         let bar = app.navigationBars["Quick generate"]
         XCTAssertTrue(bar.exists, "the form has no navigation bar")
+        XCTAssertFalse(app.buttons["keyboard.done"].exists, "there is a Done button next to Save again")
         XCTAssertTrue(save.isHittable, "Save and start cannot be pressed while the keyboard is up")
-        XCTAssertLessThanOrEqual(done.frame.maxY, keyboard.frame.minY + 1, "the keyboard covers the Done button")
-        XCTAssertGreaterThanOrEqual(done.frame.height, 44, "the Done button's touch area is under 44 points")
-        XCTAssertGreaterThanOrEqual(save.frame.minY - done.frame.maxY, 10, "Done sits too close to Save and start")
         XCTAssertLessThanOrEqual(save.frame.maxY, keyboard.frame.minY + 1, "the keyboard covers the Save buttons")
         XCTAssertTrue(field.isHittable, "the field with the keyboard is covered")
         XCTAssertLessThanOrEqual(field.frame.maxY, summary.frame.minY + 1, "the field with the keyboard is under the pinned bar")
         XCTAssertGreaterThanOrEqual(field.frame.minY, bar.frame.maxY - 1, "the field with the keyboard is under the navigation bar")
         XCTAssertGreaterThan(field.frame.height, 10, "the field with the keyboard has no height")
-
-        closeKeyboard(app)
     }
 
     @MainActor
-    func testTheFieldBeingTypedIntoStaysAboveTheKeyboardAndTheBar() throws {
+    func testTheFieldBeingTypedIntoStaysAboveTheKeyboardAndWheelsNeedNoKeyboard() throws {
         let app = launch()
         XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 30), "the workout list never appeared")
         openQuickGenerate(app)
-        XCTAssertTrue(app.textViews["quick.exercises"].waitForExistence(timeout: 10), "the quick generate form never opened")
+        let first = input(app, "quick.exercise.0")
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "the quick generate form never opened")
+        let keyboard = app.keyboards.firstMatch
 
+        // The name: Return closes the keyboard.
         try checkKeyboardUp(app, field: app.textFields["quick.name"], shot: "20-keyboard-name")
-        try checkKeyboardUp(app, field: app.textFields["quick.rest.seconds"], shot: "21-keyboard-rest")
-        try checkKeyboardUp(app, field: app.textFields["quick.rounds"], shot: "22-keyboard-rounds")
-        // The last field of the form: the form has to scroll it up from under the keyboard.
-        try checkKeyboardUp(app, field: app.textFields["quick.coolDown"], shot: "23-keyboard-cool-down")
+        closeKeyboard(app)
+
+        // Exercise rows: typed, and one deleted by its own button.
+        try checkKeyboardUp(app, field: first, shot: "21-keyboard-exercise")
+        typeExercise(app, "Squat", form: "quick", thenRow: 1)
+        typeExercise(app, "Lunge", form: "quick", thenRow: 2)
+        shoot(app, "22-exercise-rows")
+        // Dragging the form closes the keyboard too.
+        // (The drag starts on the form, above the pinned bar.)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.22)))
+        XCTAssertTrue(wait(for: keyboard, toMatch: "exists == false", timeout: 5), "dragging the form did not close the keyboard")
+        app.swipeDown()
+        let delete = app.buttons["quick.exercise.delete.0"]
+        XCTAssertTrue(wait(for: delete, toMatch: "isHittable == true"), "the first exercise has no delete button")
+        delete.tap()
+        XCTAssertTrue(wait(for: first, toMatch: "value == %@", "Lunge"), "deleting the first exercise did not move the second up")
+        XCTAssertEqual(app.buttons["quick.rounds"].label, "Rounds, 1 · one per exercise")
+
+        // The last row of the form: its wheels open below it, and a time takes minutes and seconds.
+        // 1 round of 30 s and a cool-down of 2 min 5 s.
+        let coolDown = app.buttons["quick.coolDown"]
+        app.swipeUp()
+        XCTAssertTrue(wait(for: coolDown, toMatch: "isHittable == true"), "the Cool-down row cannot be reached")
+        XCTAssertEqual(coolDown.label, "Cool-down, None")
+        coolDown.tap()
+        XCTAssertTrue(app.pickers["quick.coolDown.wheel"].waitForExistence(timeout: 5), "a tap on Cool-down opened no wheel")
+        shoot(app, "23-wheel-cool-down")
+        setWheel(app, "quick.coolDown", [(0, "2 min"), (1, "5 sec")])
+        XCTAssertTrue(wait(for: coolDown, toMatch: "label == %@", "Cool-down, 2 min 5 sec"),
+                      "the Cool-down row did not follow its wheels: \(coolDown.label)")
+        let summary = app.staticTexts["quick.summary"]
+        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "1 round · 2:35 total"),
+                      "the total did not follow the Cool-down wheels: \(summary.label)")
+        XCTAssertFalse(keyboard.exists, "a keyboard came up for a time")
+
+        // A second tap on the row closes its wheels.
+        coolDown.tap()
+        XCTAssertTrue(wait(for: app.pickers["quick.coolDown.wheel"], toMatch: "exists == false", timeout: 5),
+                      "a second tap on Cool-down left its wheels open")
     }
 
     // MARK: Error states (staged with Debug launch arguments)
