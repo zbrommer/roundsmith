@@ -215,7 +215,6 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         // The last row of the form: its wheels open below it, and a time takes minutes and seconds.
         // 1 round of 30 s and a cool-down of 2 min 5 s.
         let coolDown = app.buttons["quick.coolDown"]
-        XCTAssertTrue(coolDown.waitForExistence(timeout: 5), "the form has no Cool-down row")
         reveal(app, coolDown)
         XCTAssertEqual(coolDown.label, "Cool-down, None")
         coolDown.tap()

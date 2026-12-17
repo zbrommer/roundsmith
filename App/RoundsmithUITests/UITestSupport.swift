@@ -77,22 +77,18 @@ class RoundsmithUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
     }
 
-    /// A text input by its identifier. An exercise row is a field that grows, which is a text view and
-    /// not a text field, so the kind is left open.
+    /// A text input by its identifier. An exercise row is a field that grows; the Simulator still
+    /// reports it as a text field.
     @MainActor
     func input(_ app: XCUIApplication, _ id: String) -> XCUIElement {
-        let kinds = NSPredicate(
-            format: "identifier == %@ AND (elementType == %ld OR elementType == %ld)",
-            id, Int(XCUIElement.ElementType.textView.rawValue), Int(XCUIElement.ElementType.textField.rawValue)
-        )
-        return app.descendants(matching: .any).matching(kinds).firstMatch
+        app.textFields[id]
     }
 
     /// True once the input with this identifier holds the keyboard.
     @MainActor
     func hasKeyboard(_ app: XCUIApplication, _ id: String, timeout: TimeInterval = 5) -> Bool {
         let held = NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == true", id)
-        return app.descendants(matching: .any).matching(held).firstMatch.waitForExistence(timeout: timeout)
+        return app.textFields.matching(held).firstMatch.waitForExistence(timeout: timeout)
     }
 
     /// Types an exercise into the row that holds the keyboard and presses Return, which has to bring up
@@ -122,11 +118,15 @@ class RoundsmithUITestCase: XCTestCase {
     /// scrolls the form and does not turn an open wheel.
     @MainActor
     func reveal(_ app: XCUIApplication, _ row: XCUIElement) {
-        for _ in 0..<6 {
-            guard let top = pinnedBarTop(app), row.frame.maxY > top - 8 else { break }
+        for _ in 0..<8 {
+            // A form builds its rows as they come near the screen: a row far below does not exist yet.
+            if row.exists {
+                guard let top = pinnedBarTop(app), row.frame.maxY > top - 8 else { break }
+            }
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.55))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.35)))
         }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the form has no such row: \(row)")
         XCTAssertTrue(wait(for: row, toMatch: "isHittable == true"), "a row cannot be reached: \(row)")
         if let top = pinnedBarTop(app) {
             XCTAssertLessThanOrEqual(row.frame.maxY, top, "a row stayed under the pinned bar: \(row)")
@@ -138,7 +138,6 @@ class RoundsmithUITestCase: XCTestCase {
     @MainActor
     func setWheel(_ app: XCUIApplication, _ id: String, _ turns: [(Int, String)]) {
         let row = app.buttons[id]
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "there is no row \(id)")
         let picker = app.pickers["\(id).wheel"]
         if !picker.exists {
             reveal(app, row)
