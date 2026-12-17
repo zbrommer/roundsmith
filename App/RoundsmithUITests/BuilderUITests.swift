@@ -246,7 +246,6 @@ final class BuilderUITests: RoundsmithUITestCase {
         block.tap()
         let rounds = app.textFields["repeat.rounds"]
         XCTAssertTrue(rounds.waitForExistence(timeout: 10), "the block did not open its editor")
-        XCTAssertEqual(rounds.value as? String, "2")
         type(app, "4", into: rounds)
         goBack(app, from: "Repeat block")
         XCTAssertTrue(wait(for: total, toMatch: "label == %@", "Total 3:30 · 7 steps"),

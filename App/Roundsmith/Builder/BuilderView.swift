@@ -58,7 +58,7 @@ struct BuilderView: View {
                     HStack {
                         Text("Steps")
                         Spacer()
-                        if model.draft.items.count > 1 {
+                        if model.draft.items.count > 1 || editMode.isEditing {
                             Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
                                 withAnimation {
                                     editMode = editMode.isEditing ? .inactive : .active
