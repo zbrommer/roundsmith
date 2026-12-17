@@ -10,6 +10,10 @@ import WorkoutCore
 /// Sound for the workout's timeline is scheduled ahead on the audio clock (`reschedule`), so events that
 /// come back from the engine never start timeline audio; they give haptics (when fresh) and move the
 /// screen. The one sound that is started here is the cue of the step a command lands on.
+///
+/// With voice and beeps both off in the settings a run has no cue. Then nothing here prepares, begins or
+/// schedules audio: no session is activated and nothing keeps the app alive behind a locked screen. The
+/// workout keeps its place by the clock and the screen says that sound is off.
 @MainActor
 @Observable
 final class PlayerViewModel {
@@ -21,11 +25,22 @@ final class PlayerViewModel {
     static let eventLimit = 4_000
     /// Start is offered after this long even if the voice is still rendering.
     static let readyTimeout: Duration = .seconds(2)
+    /// A cue may be sounding this long after a step began (a spoken name runs up to about 3 s). A voice
+    /// that arrives late is not brought in during that time, because making the schedule again stops
+    /// whatever is sounding. Capped by the step's own length.
+    static let quietStartGuard: TimeInterval = 3
+    /// How often a late voice waits for a quiet moment before it is brought in regardless, so a workout
+    /// of very short steps still gets its voice.
+    static let quietWaits = 3
+    static let soundOffLine = "Sound is off in Settings"
+    static let voiceUnavailableLine = "Voice unavailable: beeps mark each step"
+    static let voiceMissingLine = "Your chosen voice is not on this phone. Using the phone's voice."
 
     private(set) var state: EngineState
     private(set) var soundStatus = SoundStatus()
-    /// True once the voice is rendered, or the wait for it ran out.
-    private(set) var isReady = false
+    /// True once the voice is rendered, or the wait for it ran out. A run without sound has nothing to
+    /// wait for and is ready from the first moment.
+    private(set) var isReady: Bool
     /// True when a call, Siri or the system paused the workout.
     private(set) var interrupted = false
     let title: String
@@ -40,6 +55,31 @@ final class PlayerViewModel {
     /// cleared by resume (which announces it) and when the workout finishes.
     @ObservationIgnored private var cueOwed = false
     @ObservationIgnored private var sceneActive = true
+    /// How a late voice waits. The app passes a real sleep; tests pass one they wake themselves.
+    @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
+    /// The wait of a voice that arrived after Start, for a quiet moment. Set by `rescheduleWhenQuiet`;
+    /// cancelled by pause, an interruption, the finish, leaving and by every reschedule (which brings
+    /// the voice in itself).
+    @ObservationIgnored private var lateVoice: Task<Void, Never>?
+    /// Raised whenever `lateVoice` is set or cancelled. A wait that wakes with an older value does nothing.
+    @ObservationIgnored private var lateVoiceGeneration = 0
+
+    /// False when voice and beeps are both off: the run has no cue and starts no audio.
+    private var sound: Bool {
+        settings.hasSound
+    }
+
+    /// The line about sound under the timings, when there is something to say.
+    var soundLine: String? {
+        guard sound else { return Self.soundOffLine }
+        if let problem = soundStatus.problem { return problem }
+        return soundStatus.voiceIncomplete ? Self.voiceUnavailableLine : nil
+    }
+
+    /// Said when the voice chosen in Settings is gone from the phone and another one speaks.
+    var voiceLine: String? {
+        sound && settings.voice && soundStatus.chosenVoiceMissing ? Self.voiceMissingLine : nil
+    }
 
     init(
         workout: Workout,
@@ -47,7 +87,8 @@ final class PlayerViewModel {
         audio: any CuePlaying,
         haptics: any HapticPlaying,
         screen: any ScreenAwakeControlling,
-        settings: CueSettings = CueSettings()
+        settings: CueSettings = CueSettings(),
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) {
         let engine = WorkoutEngine(workout: workout, clock: clock)
         self.engine = engine
@@ -58,6 +99,8 @@ final class PlayerViewModel {
         self.haptics = haptics
         self.screen = screen
         self.settings = settings
+        self.sleep = sleep
+        isReady = !settings.hasSound
         audio.onSignal = { [weak self] signal in
             self?.audioSignal(signal)
         }
@@ -80,9 +123,10 @@ final class PlayerViewModel {
         await audio.prepare(phrases: phrases, settings: settings)
         timeout.cancel()
         isReady = true
-        // Started before the voice was ready: what is scheduled has beeps for names. Schedule again.
+        // Started before the voice was ready: what is scheduled has beeps for names. Schedule again,
+        // at a moment when no cue is sounding.
         if engine.state.status == .running {
-            reschedule()
+            rescheduleWhenQuiet(waitsLeft: Self.quietWaits)
         }
         publish()
     }
@@ -92,13 +136,16 @@ final class PlayerViewModel {
         interrupted = false
         let events = engine.start()
         if engine.state.status == .running {
-            audio.begin()
+            if sound {
+                audio.begin()
+            }
             screen.setAwake(sceneActive)
         }
         afterJump(events)
     }
 
     func pause() {
+        cancelLateVoice()
         let events = engine.pause()
         handle(events)
         if engine.state.status == .paused {
@@ -112,7 +159,9 @@ final class PlayerViewModel {
         guard engine.state.status == .paused else { return }
         interrupted = false
         engine.resume()
-        audio.begin()
+        if sound {
+            audio.begin()
+        }
         var owed: EngineEvent?
         if cueOwed, let step = engine.state.currentStep {
             owed = EngineEvent(at: clock.now, kind: .stepStarted(step))
@@ -133,6 +182,7 @@ final class PlayerViewModel {
 
     /// The user ends the workout or leaves the player: everything stops now, with no finish sound.
     func leave() {
+        cancelLateVoice()
         engine.finish()
         cueOwed = false
         audio.end()
@@ -198,6 +248,7 @@ final class PlayerViewModel {
                 if fresh, settings.haptics { haptics.play(.tick) }
             case .workoutFinished:
                 cueOwed = false
+                cancelLateVoice()
                 screen.setAwake(false)
                 if fresh, settings.haptics { haptics.play(.finish) }
                 // The finish sound may still be playing; `.drained` or the deadline ends audio after it.
@@ -210,6 +261,9 @@ final class PlayerViewModel {
 
     /// Schedules the sound of everything still to come. Finished means there is nothing to come: end audio.
     private func reschedule(immediate: EngineEvent? = nil) {
+        // Whatever is scheduled now is scheduled with the voice the layer holds: a late voice waiting
+        // for its moment has nothing left to do.
+        cancelLateVoice()
         let now = clock.now
         let current = engine.state(at: now)
         guard current.status == .running else {
@@ -218,15 +272,59 @@ final class PlayerViewModel {
             }
             return
         }
+        // No cue exists with voice and beeps off: nothing is scheduled.
+        guard sound else { return }
         let cues = CuePlan.cues(for: engine.upcomingEvents(limit: Self.eventLimit), settings: settings)
         let first = immediate.flatMap { CuePlan.cues(for: [$0], settings: settings).first }
         audio.schedule(cues, immediate: first, now: now,
                        deadline: now.addingTimeInterval(current.workoutRemaining + Self.releaseGrace))
     }
 
+    /// Brings in a voice that finished rendering after Start. Making the schedule again stops whatever
+    /// is sounding, so this waits until no cue is: `CuePlan.waitForQuiet` says how long. After the wait
+    /// it asks again (the clock, the step and the phase may all have moved), at most `waitsLeft` times.
+    /// The wait only picks the moment: the cues' times come from the engine and the clock as always.
+    private func rescheduleWhenQuiet(waitsLeft: Int) {
+        cancelLateVoice()
+        let current = engine.state(at: clock.now)
+        guard current.status == .running else { return }
+        var wait: TimeInterval = 0
+        if let step = current.currentStep {
+            let length = TimeInterval(step.seconds)
+            wait = CuePlan.waitForQuiet(elapsed: length - current.stepRemaining, remaining: current.stepRemaining,
+                                        startGuard: min(Self.quietStartGuard, length))
+        }
+        guard wait > 0, waitsLeft > 0 else {
+            reschedule()
+            return
+        }
+        let mine = lateVoiceGeneration
+        let sleep = self.sleep
+        lateVoice = Task { [weak self] in
+            do {
+                try await sleep(wait)
+            } catch {
+                return
+            }
+            // Pause, an interruption, the finish, leaving or another reschedule came first.
+            guard let self, self.lateVoiceGeneration == mine else { return }
+            // No display tick runs in the background, so catch up here.
+            self.tick()
+            guard self.lateVoiceGeneration == mine, self.engine.state.status == .running else { return }
+            self.rescheduleWhenQuiet(waitsLeft: waitsLeft - 1)
+        }
+    }
+
+    private func cancelLateVoice() {
+        lateVoice?.cancel()
+        lateVoice = nil
+        lateVoiceGeneration += 1
+    }
+
     private func audioSignal(_ signal: CueAudioSignal) {
         switch signal {
         case .interrupted:
+            cancelLateVoice()
             handle(engine.pause())
             if engine.state.status == .paused {
                 interrupted = true
@@ -252,7 +350,9 @@ final class PlayerViewModel {
         if current != state {
             state = current
         }
-        if soundStatus != audio.status {
+        // The audio layer is shared by every player and keeps what the last run with sound left in its
+        // status. A run without sound never asked it for anything, so it shows none of that.
+        if sound, soundStatus != audio.status {
             soundStatus = audio.status
         }
     }

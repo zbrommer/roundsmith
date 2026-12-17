@@ -23,6 +23,8 @@ nonisolated struct SoundStatus: Sendable, Equatable {
     var voice: String?
     /// Some phrase could not be rendered; a beep stands in for it.
     var voiceIncomplete = false
+    /// The voice chosen in Settings is not on this phone any more; the phone's own voice speaks instead.
+    var chosenVoiceMissing = false
 }
 
 /// The audio layer as the view model sees it. The real one is `CueAudioEngine`; tests use a fake.

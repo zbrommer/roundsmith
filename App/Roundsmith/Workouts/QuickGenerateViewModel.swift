@@ -29,6 +29,12 @@ final class QuickGenerateViewModel {
         self.store = store
     }
 
+    /// True while closing the form would lose something: it says more than a new form does and has not
+    /// ended by a save or a hand-over.
+    var isDirty: Bool {
+        !hasEnded && form.hasEntries
+    }
+
     /// The problems to show: none until a save was refused, then live.
     var messages: [String] {
         showsIssues ? form.messages : []

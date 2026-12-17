@@ -209,22 +209,18 @@ final class SpeechRenderer {
         synthesizer.delegate = relay
     }
 
-    /// The language code to speak in: the phone's current language when it is English, else the first
-    /// English entry in the preferred languages, else American English.
-    nonisolated static func englishLanguageCode(current: String, preferred: [String]) -> String {
-        ([current] + preferred).first { $0.lowercased().hasPrefix("en") } ?? "en-US"
-    }
-
-    /// - Parameter isWanted: asked before each phrase; false stops the pass (a newer one replaced it).
+    /// - Parameters:
+    ///   - voice: the voice to speak with, as `VoiceResolver` decided it.
+    ///   - isWanted: asked before each phrase; false stops the pass (a newer one replaced it).
     func render(
         _ phrases: [String],
-        voiceIdentifier: String?,
+        voice resolved: ResolvedVoice,
         sampleRate: Double,
         isWanted: () -> Bool = { true }
     ) async -> SpeechRendering {
         var rendering = SpeechRendering(requested: phrases.count)
         guard !phrases.isEmpty else { return rendering }
-        let voice = Self.voice(identifier: voiceIdentifier)
+        let voice = VoiceResolver.voice(for: resolved)
         for phrase in phrases {
             guard isWanted() else {
                 rendering.problem = "replaced by a newer workout"
@@ -246,13 +242,6 @@ final class SpeechRenderer {
         }
         log.notice("\(rendering.summary, privacy: .public)")
         return rendering
-    }
-
-    private static func voice(identifier: String?) -> AVSpeechSynthesisVoice? {
-        if let identifier, let chosen = AVSpeechSynthesisVoice(identifier: identifier) { return chosen }
-        let code = englishLanguageCode(current: AVSpeechSynthesisVoice.currentLanguageCode(),
-                                       preferred: Locale.preferredLanguages)
-        return AVSpeechSynthesisVoice(language: code) ?? AVSpeechSynthesisVoice(language: "en-US")
     }
 
     private struct One {

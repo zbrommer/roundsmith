@@ -9,7 +9,8 @@ enum QuickOutcome {
     case editSteps(Workout)
 }
 
-/// The quick generate form: exercises and timings in, a saved workout out.
+/// The quick generate form: exercises and timings in, a saved workout out. Cancel asks first once
+/// something has been entered.
 struct QuickGenerateView: View {
     @Bindable var model: QuickGenerateViewModel
     /// Called just before the sheet closes by anything but Cancel.
@@ -19,6 +20,7 @@ struct QuickGenerateView: View {
     @FocusState private var focus: Field?
     /// The id of the one wheel row that is open, if any.
     @State private var openWheel: String?
+    @State private var asksDiscard = false
 
     nonisolated enum Field: Hashable {
         case name
@@ -76,7 +78,11 @@ struct QuickGenerateView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        dismiss()
+                        if model.isDirty {
+                            asksDiscard = true
+                        } else {
+                            dismiss()
+                        }
                     }
                     .accessibilityIdentifier("quick.cancel")
                 }
@@ -95,6 +101,15 @@ struct QuickGenerateView: View {
             .safeAreaInset(edge: .bottom) {
                 actionBar
             }
+            // The builder's question, in the builder's words. An alert shows both answers.
+            .alert("Discard changes?", isPresented: $asksDiscard) {
+                Button("Discard changes", role: .destructive) {
+                    dismiss()
+                }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("What you entered here has not been saved.")
+            }
             .alert(
                 "That did not work",
                 isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })
@@ -104,6 +119,9 @@ struct QuickGenerateView: View {
                 Text(model.errorMessage ?? "")
             }
         }
+        // Swiping the sheet down would close it without asking, so it is held while there is something
+        // to lose. Cancel is then the way out, and it asks.
+        .interactiveDismissDisabled(model.isDirty)
     }
 
     // MARK: Parts
