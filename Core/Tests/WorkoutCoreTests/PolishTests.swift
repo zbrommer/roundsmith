@@ -98,12 +98,13 @@ import Testing
     }
 
     @Test func deletingNothingReturnsNothing() {
-        var edited = draft()
+        let original = draft()
+        var edited = original
         let result96 = edited.delete(UUID())
         #expect(result96 == nil)
         let result97 = edited.delete(atOffsets: IndexSet([7]))
         #expect(result97 == nil)
-        #expect(edited == draft())
+        #expect(edited == original)
     }
 
     @Test func aListThatChangedSinceTheDeleteIsNotRestoredInto() throws {
