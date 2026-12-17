@@ -185,25 +185,36 @@ struct TimeRow: View {
     var zeroText: String?
     @Binding var open: String?
 
+    /// The minutes the time had before a wheel changed it, when the wheels do not offer them (a stored
+    /// time of an hour or more). They stay an entry of the minutes wheel while this row is on screen.
+    @State private var keptMinutes: Int?
+
+    private var minuteChoices: [Int] {
+        TimeWheel.minuteChoices(showing: seconds, keeping: keptMinutes)
+    }
+
     var body: some View {
         WheelRow(
             title: title,
             value: seconds <= 0 ? (zeroText ?? TimeWheel.text(seconds)) : TimeWheel.text(seconds),
             id: id,
             columns: [
-                WheelPicker.Column(label: "Minutes", titles: TimeWheel.minuteChoices(showing: seconds).map { "\($0) min" }),
+                WheelPicker.Column(label: "Minutes", titles: minuteChoices.map { "\($0) min" }),
                 WheelPicker.Column(label: "Seconds", titles: TimeWheel.range.map { "\($0) sec" }),
             ],
             selection: Binding(
                 get: {
-                    let minutes = TimeWheel.minuteChoices(showing: seconds)
-                    return [minutes.firstIndex(of: TimeWheel.minutes(of: seconds)) ?? 0, TimeWheel.seconds(of: seconds)]
+                    [minuteChoices.firstIndex(of: TimeWheel.minutes(of: seconds)) ?? 0, TimeWheel.seconds(of: seconds)]
                 },
                 set: { rows in
-                    let minutes = TimeWheel.minuteChoices(showing: seconds)
+                    let minutes = minuteChoices
                     guard rows.count == 2, minutes.indices.contains(rows[0]), TimeWheel.range.contains(rows[1]) else { return }
                     let picked = TimeWheel.total(minutes: minutes[rows[0]], seconds: rows[1])
                     if picked != seconds {
+                        let before = TimeWheel.minutes(of: seconds)
+                        if !TimeWheel.range.contains(before) {
+                            keptMinutes = before
+                        }
                         seconds = picked
                     }
                 }
@@ -221,23 +232,34 @@ struct RoundsRow: View {
     let id: String
     @Binding var open: String?
 
+    /// The rounds before the wheel changed them, when the wheel does not offer them (a stored number
+    /// above 99). They stay an entry of the wheel while this row is on screen.
+    @State private var keptRounds: Int?
+
+    private var choices: [Int?] {
+        RoundsWheel.choices(showing: rounds, keeping: keptRounds)
+    }
+
     var body: some View {
         WheelRow(
             title: "Rounds",
             value: RoundsWheel.text(rounds, exercises: exerciseCount),
             id: id,
             columns: [
-                WheelPicker.Column(label: "Rounds", titles: RoundsWheel.choices(showing: rounds).map { RoundsWheel.title($0) }),
+                WheelPicker.Column(label: "Rounds", titles: choices.map { RoundsWheel.title($0) }),
             ],
             selection: Binding(
                 get: {
-                    [RoundsWheel.choices(showing: rounds).firstIndex(of: rounds) ?? 0]
+                    [choices.firstIndex(of: rounds) ?? 0]
                 },
                 set: { rows in
-                    let choices = RoundsWheel.choices(showing: rounds)
-                    guard rows.count == 1, choices.indices.contains(rows[0]) else { return }
-                    let picked = choices[rows[0]]
+                    let offered = choices
+                    guard rows.count == 1, offered.indices.contains(rows[0]) else { return }
+                    let picked = offered[rows[0]]
                     if picked != rounds {
+                        if let before = rounds, !RoundsWheel.range.contains(before) {
+                            keptRounds = before
+                        }
                         rounds = picked
                     }
                 }
@@ -260,9 +282,6 @@ struct ExerciseRows<Field: Hashable>: View {
     let focus: FocusState<Field?>.Binding
     let field: (UUID) -> Field
     let id: String
-
-    /// The row that gets the keyboard once it is on screen.
-    @State private var pending: UUID?
 
     var body: some View {
         ForEach(Array(list.rows.enumerated()), id: \.element.id) { index, row in
@@ -304,24 +323,12 @@ struct ExerciseRows<Field: Hashable>: View {
             list.move(fromOffsets: offsets, toOffset: target)
         }
         Button {
-            pending = list.add()
+            moveKeyboard(to: list.add())
         } label: {
             Label("Add exercise", systemImage: "plus")
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier("\(id).addExercise")
-        // A new row is not on screen in the moment it is added, and a field that is not on screen
-        // cannot take the keyboard. Until it can, the keyboard stays where it was.
-        .task(id: pending) {
-            guard let row = pending else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(60))
-            } catch {
-                return
-            }
-            focus.wrappedValue = field(row)
-            pending = nil
-        }
     }
 
     /// The text of one row, found by identity so it stays right when the rows move.
@@ -332,12 +339,23 @@ struct ExerciseRows<Field: Hashable>: View {
         )
     }
 
+    /// A new row is not on screen in the moment it is added, and a field that is not on screen cannot
+    /// take the keyboard. So the keyboard moves a moment later, and stays where it was until then. The
+    /// row it goes to is next to the one being typed in, or the last row for "Add exercise", which is
+    /// directly above that button.
+    private func moveKeyboard(to row: UUID) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            focus.wrappedValue = field(row)
+        }
+    }
+
     private func after(_ result: ExerciseList.AfterBreak) {
         switch result {
         case .stay:
             break
         case .focus(let row):
-            pending = row
+            moveKeyboard(to: row)
         case .closeKeyboard:
             focus.wrappedValue = nil
         }

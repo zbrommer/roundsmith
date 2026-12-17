@@ -17,7 +17,7 @@ public struct ExerciseList: Sendable, Hashable {
 
     /// What the form does after `breakLines(in:)`.
     public enum AfterBreak: Sendable, Hashable {
-        /// Nothing: the row holds one line.
+        /// The keyboard stays where it is.
         case stay
         /// The keyboard goes to this row.
         case focus(UUID)
@@ -96,8 +96,9 @@ public struct ExerciseList: Sendable, Hashable {
     /// - Return (at most one line has text): the row keeps that line. On the empty last row the keyboard
     ///   closes; otherwise it goes to the row below, which is a new empty row unless the row below is
     ///   already empty.
-    /// - Several lines with text: the row keeps the first and each further line becomes a row of its own
-    ///   directly below, in order; the keyboard goes to the last of them. Empty lines are left out.
+    /// - Several lines with text (a paste): the row keeps the first and each further line becomes a row
+    ///   of its own directly below, in order. Empty lines are left out. The keyboard stays where it is:
+    ///   the last new row may be far below what is on screen.
     public mutating func breakLines(in id: UUID) -> AfterBreak {
         guard let index = index(of: id) else { return .stay }
         let typed = rows[index].name
@@ -106,9 +107,8 @@ public struct ExerciseList: Sendable, Hashable {
 
         if lines.count > 1 {
             rows[index].name = lines[0]
-            let added = lines.dropFirst().map { Row(name: $0) }
-            rows.insert(contentsOf: added, at: index + 1)
-            return .focus(added[added.count - 1].id)
+            rows.insert(contentsOf: lines.dropFirst().map { Row(name: $0) }, at: index + 1)
+            return .stay
         }
 
         let line = lines.first ?? ""

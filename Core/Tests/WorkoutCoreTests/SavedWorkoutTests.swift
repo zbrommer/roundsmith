@@ -253,13 +253,13 @@ let frozenVersion1Workout = Workout(name: "Frozen", blocks: [
         let after = list.breakLines(in: first)
         #expect(list.rows.map(\.name) == ["Squat", "Push-up", "Lunge, left", "Cool"])
         #expect(list.rows[0].id == first)
-        #expect(after == .focus(list.rows[2].id))
+        #expect(after == .stay)
 
         // A paste into an empty row: the first line with text stays in that row.
         var empty = ExerciseList()
         let only = empty.rows[0].id
         empty.setName("\nA\nB", for: only)
-        #expect(empty.breakLines(in: only) == .focus(empty.rows[1].id))
+        #expect(empty.breakLines(in: only) == .stay)
         #expect(empty.rows.map(\.name) == ["A", "B"])
         #expect(empty.rows[0].id == only)
         // An unknown id changes nothing.
@@ -291,6 +291,11 @@ let frozenVersion1Workout = Workout(name: "Frozen", blocks: [
         #expect(TimeWheel.minuteChoices(showing: WorkoutModel.maxStepSeconds).last == 1440)
         // An hour exactly is the first time the wheels do not hold.
         #expect(TimeWheel.minuteChoices(showing: 3600).last == 60)
+        // Turned down to 30 minutes, the wheel keeps the 90 it came from, so it can be turned back.
+        #expect(TimeWheel.minuteChoices(showing: 30 * 60 + 5, keeping: 90) == choices)
+        #expect(TimeWheel.minuteChoices(showing: total, keeping: 90) == choices)
+        #expect(TimeWheel.minuteChoices(showing: 600, keeping: 12) == Array(0...59))
+        #expect(TimeWheel.minuteChoices(showing: 61 * 60, keeping: 90) == Array(0...59) + [61, 90])
     }
 
     @Test func aTimeReadsInWords() {
@@ -313,6 +318,10 @@ let frozenVersion1Workout = Workout(name: "Frozen", blocks: [
         #expect(RoundsWheel.choices(showing: 250).last == .some(250))
         #expect(RoundsWheel.choices(showing: 250).count == 101)
         #expect(RoundsWheel.choices(showing: 0).last == .some(0))
+        // Turned to 5 or to "one per exercise", the wheel keeps the 250 it came from.
+        #expect(RoundsWheel.choices(showing: 5, keeping: 250) == RoundsWheel.choices(showing: 250))
+        #expect(RoundsWheel.choices(showing: nil, keeping: 250).last == .some(250))
+        #expect(RoundsWheel.choices(showing: 5, keeping: 7) == choices)
 
         #expect(RoundsWheel.title(nil) == "One per exercise")
         #expect(RoundsWheel.title(1) == "1 round")

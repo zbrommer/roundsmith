@@ -4,8 +4,9 @@ import Foundation
 /// 59 min 59 sec.
 ///
 /// The model allows longer steps (`WorkoutModel.maxStepSeconds`). A stored time above the wheels' range
-/// is shown as it is: the minutes wheel gets one more entry for it. The form holds the time as seconds,
-/// so a time nobody turns a wheel on stays exactly what it was.
+/// is shown as it is: the minutes wheel gets one more entry for it, which stays while the row is on
+/// screen. The form holds the time as seconds, so a time nobody turns a wheel on stays exactly what it
+/// was. The wheels cannot set a new time of an hour or more.
 public enum TimeWheel {
     /// What each wheel offers.
     public static let range = 0...59
@@ -21,10 +22,15 @@ public enum TimeWheel {
     }
 
     /// The entries of the minutes wheel while it shows `total`: 0 to 59, and the time's own minutes as
-    /// one more entry at the end when they are above 59.
-    public static func minuteChoices(showing total: Int) -> [Int] {
-        let own = minutes(of: total)
-        return range.contains(own) ? Array(range) : Array(range) + [own]
+    /// one more entry at the end when they are above 59. `kept` is the minutes the time had before the
+    /// wheel was turned: above 59 they stay an entry too, so the wheel can be turned back to them and
+    /// its entries do not change while it is open.
+    public static func minuteChoices(showing total: Int, keeping kept: Int? = nil) -> [Int] {
+        var extra = Set([minutes(of: total)])
+        if let kept {
+            extra.insert(kept)
+        }
+        return Array(range) + extra.filter { !range.contains($0) && $0 >= 0 }.sorted()
     }
 
     public static func total(minutes: Int, seconds: Int) -> Int {
@@ -49,11 +55,13 @@ public enum TimeWheel {
 public enum RoundsWheel {
     public static let range = 1...99
 
-    public static func choices(showing rounds: Int?) -> [Int?] {
-        var choices: [Int?] = [nil] + range.map { Optional($0) }
-        if let rounds, !range.contains(rounds) {
-            choices.append(rounds)
-        }
+    /// `kept` is the number the rounds had before the wheel was turned: outside 1 to 99 it stays an
+    /// entry, so the wheel can be turned back to it.
+    public static func choices(showing rounds: Int?, keeping kept: Int? = nil) -> [Int?] {
+        let extra = Set([rounds, kept].compactMap { $0 }).filter { !range.contains($0) }.sorted()
+        var choices: [Int?] = [nil]
+        choices += range.map { Optional($0) }
+        choices += extra.map { Optional($0) }
         return choices
     }
 
