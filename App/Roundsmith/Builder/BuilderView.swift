@@ -8,8 +8,9 @@ struct BuilderSession: Identifiable {
 }
 
 /// The builder: the workout's name and its blocks, in order. A tap on a block opens its editor; the
-/// row's menu copies, moves and deletes it; "Reorder" switches on the drag handles. Nothing is saved
-/// until Save, and Cancel asks first when there is something to lose.
+/// row's menu copies, moves and deletes it; "Reorder" switches on the drag handles. A deleted block can be
+/// brought back with Undo. Nothing is saved until Save, and Cancel asks first when there is something to
+/// lose.
 struct BuilderView: View {
     @Bindable var model: BuilderViewModel
     /// Called with the workout once it has been saved, just before the builder closes.
@@ -44,13 +45,13 @@ struct BuilderView: View {
                         model.deleteBlocks(atOffsets: offsets)
                     }
                     Button {
-                        open(model.addStep())
+                        openEditor(model.addStep())
                     } label: {
                         Label("Add step", systemImage: "plus")
                     }
                     .accessibilityIdentifier("builder.addStep")
                     Button {
-                        open(model.addRepeat())
+                        openEditor(model.addRepeat())
                     } label: {
                         Label("Add repeat block", systemImage: "repeat")
                     }
@@ -88,6 +89,13 @@ struct BuilderView: View {
             .navigationDestination(item: $editing) { id in
                 editor(for: id)
             }
+            // VoiceOver says what was deleted and that it can be undone; the bar itself appears at the
+            // bottom of the screen, away from where the reader was.
+            .onChange(of: model.undoLine) { _, line in
+                if let line {
+                    AccessibilityNotification.Announcement("\(line). Undo is at the bottom of the screen.").post()
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 actionBar
             }
@@ -118,7 +126,7 @@ struct BuilderView: View {
     private func row(_ item: WorkoutDraft.Item, at index: Int) -> some View {
         HStack(spacing: 8) {
             Button {
-                open(item.id)
+                openEditor(item.id)
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     BlockSummary(block: item.block)
@@ -133,9 +141,9 @@ struct BuilderView: View {
             .accessibilityIdentifier("block.\(index)")
             Menu {
                 Button {
-                    open(item.id)
+                    openEditor(item.id)
                 } label: {
-                    Label("Edit step", systemImage: "pencil")
+                    Label(Self.editTitle(for: item.block), systemImage: "pencil")
                 }
                 Button {
                     model.duplicate(item.id)
@@ -154,10 +162,13 @@ struct BuilderView: View {
                     Label("Move down", systemImage: "arrow.down")
                 }
                 .disabled(!model.draft.canMoveDown(item.id))
-                Button(role: .destructive) {
-                    model.deleteBlock(item.id)
-                } label: {
-                    Label("Delete", systemImage: "trash")
+                // In a section of its own, so Delete does not sit directly under Move down.
+                Section {
+                    Button(role: .destructive) {
+                        model.deleteBlock(item.id)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -176,6 +187,9 @@ struct BuilderView: View {
     /// so does dragging the list.
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let undo = model.undoLine {
+                undoBar(undo)
+            }
             Text(model.totalLine)
                 .font(.subheadline)
                 .monospacedDigit()
@@ -197,6 +211,26 @@ struct BuilderView: View {
         .background(.bar)
     }
 
+    /// Shown after a delete, until the blocks change again: what was deleted and a button that brings it
+    /// back. No timer takes it away, so nobody has to race it.
+    private func undoBar(_ line: String) -> some View {
+        HStack(spacing: 12) {
+            Text(line)
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("builder.undoLine")
+            Button("Undo") {
+                model.undoDelete()
+                AccessibilityNotification.Announcement("Put back").post()
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("builder.undo")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+    }
+
     @ViewBuilder
     private func editor(for id: UUID) -> some View {
         switch model.draft.block(id) {
@@ -211,9 +245,17 @@ struct BuilderView: View {
 
     // MARK: Actions
 
-    private func open(_ id: UUID) {
+    private func openEditor(_ id: UUID) {
         nameFocused = false
         editing = id
+    }
+
+    /// What the row's menu calls opening the editor: a repeat block is not a step.
+    static func editTitle(for block: WorkoutBlock) -> String {
+        switch block {
+        case .step: "Edit step"
+        case .repeating: "Edit repeat block"
+        }
     }
 
     private func save() {

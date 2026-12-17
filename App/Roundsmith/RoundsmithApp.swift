@@ -39,26 +39,26 @@ final class AppRoot {
     @ObservationIgnored let services = AppServices()
     private(set) var state: Launch
 
-    @ObservationIgnored private let open: () -> StoreOpening
+    @ObservationIgnored private let openStore: () -> StoreOpening
 
     @ObservationIgnored private let arguments: [String]
 
     /// `arguments` matter in a Debug build only: a UI test uses them to ask for an error state
     /// (`UITestStates`). A Release build never reads them.
     init(
-        open: @escaping () -> StoreOpening = { StoreFactory.openForLaunch() },
+        open openStore: @escaping () -> StoreOpening = { StoreFactory.openForLaunch() },
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) {
-        self.open = open
+        self.openStore = openStore
         self.arguments = arguments
-        state = Self.launch(open(), arguments: arguments)
+        state = Self.launch(openStore(), arguments: arguments)
     }
 
     /// Opens the store again after a failure. Opening changes nothing on disk, so trying again is safe.
     /// Once the store is open this does nothing.
     func retry() {
         guard case .failed = state else { return }
-        state = Self.launch(open(), arguments: arguments)
+        state = Self.launch(openStore(), arguments: arguments)
     }
 
     /// The app came to the front, went to the back or became inactive. Coming to the front tries a store

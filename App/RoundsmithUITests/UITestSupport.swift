@@ -104,7 +104,7 @@ class RoundsmithUITestCase: XCTestCase {
     /// The top edge of the bar pinned to the bottom of the form on screen, if there is one.
     @MainActor
     func pinnedBarTop(_ app: XCUIApplication) -> CGFloat? {
-        for id in ["editor.summary", "quick.summary", "builder.total"] {
+        for id in ["editor.summary", "quick.summary", "builder.undoLine", "builder.total"] {
             let line = app.staticTexts[id]
             if line.exists {
                 return line.frame.minY

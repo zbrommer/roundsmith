@@ -29,6 +29,9 @@ final class CueAudioEngine: CuePlaying {
     private var engine: AVAudioEngine?
     private var graph: CueGraph?
     private var speechSamples: [String: [Float]] = [:]
+    /// The voice that spoke `speechSamples`: the identifier of the voice actually used, not the one asked
+    /// for. Nil while no samples are held. Set when a pass's result is stored; cleared with the samples.
+    private var speechVoiceKey: String?
     /// True between a successful activation and the release (or an interruption).
     private var active = false
     /// True while the session's options include `.duckOthers`.
@@ -51,11 +54,25 @@ final class CueAudioEngine: CuePlaying {
         prepareGeneration += 1
         let mine = prepareGeneration
         guard settings.voice, !phrases.isEmpty else {
-            speechSamples = [:]
-            graph?.setSpeech([:])
+            dropSpeech()
             status.voice = nil
             status.voiceIncomplete = false
+            status.chosenVoiceMissing = false
             return
+        }
+        let resolved = VoiceResolver.resolve(settings.voiceIdentifier)
+        let key = resolved.identifier ?? Self.systemVoiceKey
+        // Samples of another voice must not be spoken while this pass renders (a Start before it ends
+        // would say "Easy" in the old voice). Samples of the same voice stay until they are replaced.
+        if speechVoiceKey != key {
+            dropSpeech()
+        }
+        if status.chosenVoiceMissing != resolved.chosenIsMissing {
+            status.chosenVoiceMissing = resolved.chosenIsMissing
+            if resolved.chosenIsMissing {
+                log.notice("the chosen voice is not on this phone; the phone's own voice speaks")
+            }
+            onSignal?(.statusChanged)
         }
         // A player that was closed while its voice rendered leaves a pass behind. It stops at its next
         // phrase (it is no longer wanted); this pass starts only after it, and a pass that was replaced
@@ -63,7 +80,7 @@ final class CueAudioEngine: CuePlaying {
         let previous = rendering
         let pass = Task {
             _ = await previous?.value
-            return await self.speech.render(phrases, voiceIdentifier: settings.voiceIdentifier,
+            return await self.speech.render(phrases, voice: resolved,
                                             sampleRate: CueGraph.sampleRate,
                                             isWanted: { self.prepareGeneration == mine })
         }
@@ -71,10 +88,20 @@ final class CueAudioEngine: CuePlaying {
         let result = await pass.value
         guard mine == prepareGeneration else { return }
         speechSamples = result.samples
+        speechVoiceKey = result.samples.isEmpty ? nil : key
         graph?.setSpeech(result.samples)
         status.voice = result.summary
         status.voiceIncomplete = result.samples.count < result.requested
         onSignal?(.statusChanged)
+    }
+
+    /// The key for samples spoken by the system's default voice, when the phone named no voice.
+    private static let systemVoiceKey = "system-default"
+
+    private func dropSpeech() {
+        speechSamples = [:]
+        speechVoiceKey = nil
+        graph?.setSpeech([:])
     }
 
     func begin() {

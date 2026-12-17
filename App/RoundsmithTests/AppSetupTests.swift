@@ -29,9 +29,9 @@ struct AppSetupTests {
     }
 
     @Test func theVoiceLanguageIsEnglish() {
-        #expect(SpeechRenderer.englishLanguageCode(current: "en-GB", preferred: ["de-DE"]) == "en-GB")
-        #expect(SpeechRenderer.englishLanguageCode(current: "de-DE", preferred: ["fr-FR", "en-AU", "en-US"]) == "en-AU")
-        #expect(SpeechRenderer.englishLanguageCode(current: "de-DE", preferred: ["fr-FR"]) == "en-US")
+        #expect(VoiceResolver.englishLanguageCode(current: "en-GB", preferred: ["de-DE"]) == "en-GB")
+        #expect(VoiceResolver.englishLanguageCode(current: "de-DE", preferred: ["fr-FR", "en-AU", "en-US"]) == "en-AU")
+        #expect(VoiceResolver.englishLanguageCode(current: "de-DE", preferred: ["fr-FR"]) == "en-US")
     }
 
     @Test func theSpeechSummaryCountsPhrasesAndNamesTheFormat() {
