@@ -51,5 +51,7 @@ One line per PR, naming the head reviewed. The merger lands only a head that sti
 
 Add `sensitive: yes|no`. A PR without the author's `Self-review:` line goes back for it first.
 
+When the PR's `App tests PASS:` line says `on the second attempt`, add one line per test it names: `second attempt: <test>: <cause from first-attempt-summary.json>`. A cause you cannot find, or the same test named on an earlier PR's run, is a follow-up bug card; the merger refuses a second-attempt pass without these lines.
+
 ## Self-review (authors, before the push)
 Run the `code-review` skill at `medium` on your worktree, wait for its findings, and go through items 2 and 3 yourself. Put `Self-review: code-review medium on <sha7>: <n> findings, <fixed / left: why>` in the PR body.
