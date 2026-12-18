@@ -32,7 +32,17 @@ WORKFLOW_DIR = ".github/workflows/"
 PR_CHECK = WORKFLOW_DIR + "pr-check.yml"
 IOS = WORKFLOW_DIR + "ios.yml"
 PBXPROJ = "App/Roundsmith.xcodeproj/project.pbxproj"
+SCHEME = "App/Roundsmith.xcodeproj/xcshareddata/xcschemes/Roundsmith.xcscheme"
 PRIVACY = "App/Roundsmith/PrivacyInfo.xcprivacy"
+# The privacy manifest's one required-reason entry: the settings, in the app's own preferences (CA92.1,
+# "information only accessible to the app itself"). Exactly this, nothing more.
+PRIVACY_ACCESSED_API_TYPES = [{
+    "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+    "NSPrivacyAccessedAPITypeReasons": ["CA92.1"],
+}]
+# The one file that keeps the settings in UserDefaults, and its test.
+SETTINGS_STORE = "App/Roundsmith/Settings/SettingsStore.swift"
+SETTINGS_STORE_TEST = "App/RoundsmithTests/SettingsStoreTests.swift"
 
 # The signing secrets, and the one workflow that may read them.
 SIGNING_SECRETS = {"APPLE_TEAM_ID", "ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_KEY"}
@@ -65,9 +75,14 @@ BACKGROUND_PLIST = "App/Roundsmith-Info.plist"
 # synthesizer have one owner. Test targets are not shipped and may name them.
 AUDIO_FOLDER = "App/Roundsmith/Audio/"
 AUDIO_SYMBOLS = (
-    r"\bAVAudioSession\w*", r"\bAVAudioEngine\w*", r"\bAVSpeechSynthesizer\w*", r"\bAVAudioPlayer\w*",
+    r"\bAVAudioSession\w*", r"\bAVAudioEngine\w*", r"\bAVSpeech\w*", r"\bAVAudioPlayer\w*",
     r"\bAV(?:Queue)?Player\w*", r"\bAudioServices\w*",
 )
+# The one file that speaks live: the sample in Settings. Every synthesizer it makes is told not to use the
+# app's audio session, so the session stays what it is everywhere else: a running workout's.
+VOICE_PREVIEW = AUDIO_FOLDER + "VoicePreview.swift"
+# Personal Voice needs a permission prompt and is the user's own voice. The app never asks for it.
+PERSONAL_VOICE_SYMBOLS = (r"\brequestPersonalVoiceAuthorization\w*", r"\bpersonalVoiceAuthorizationStatus\b")
 # Ways to stay alive in the background, or to take other apps' audio, that the app never uses. The `audio`
 # background mode with a mixing playback session is the only one.
 KEEP_ALIVE_SYMBOLS = (
@@ -103,19 +118,35 @@ STORE_WIPE_SYMBOLS = (
 STORE_FILE_SYMBOLS = (
     r"\bremoveItem\b", r"\bmoveItem\b", r"\breplaceItem\w*", r"\btrashItem\b", r"\bcopyItem\b", r"\bcreateFile\b",
     r"\bwrite`?\s*\(\s*to(?:File)?\s*:", r"\bFileHandle\b\s*(?:\.\s*init\s*)?\(\s*for(?:WritingTo|WritingAtPath|Updating|UpdatingAtPath)\b",
+    # A file handle made from its type alone: `let h: FileHandle = try .init(forWritingTo: url)`.
+    r"\.\s*init\s*\(\s*for(?:WritingTo|WritingAtPath|Updating|UpdatingAtPath)\b",
     r"\bOutputStream\b", r"\bunlink\s*\(",
-    r"(?<![.\w`])(?<!func )(?:remove|rename)\s*\(", r"\b(?:Darwin|Foundation|Glibc)\s*\.\s*(?:remove|rename|unlink)\b",
+    r"(?<![.\w`])(?<!func )(?:remove|rename)\s*\(",
+    # The C calls that open a file for writing or cut it short. A bare `open(` is the C call: the app's own
+    # functions of that name are called through their type (`Self.open(`, `StoreFactory.open(`).
+    r"\bf(?:re|d)?open\s*\(", r"(?<![.\w`])(?<!func )open(?:at)?\s*\(", r"\bf?truncate\b",
+    r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b",
+    r"\b(?:Darwin|Foundation|Glibc)\s*\.\s*(?:remove|rename|unlink|open|openat|fopen|freopen|truncate|ftruncate)\b",
 )
-# APIs on Apple's required-reason list. The privacy manifest declares none, so the app's code names none.
-# A tripwire, not a proof: it knows these spellings only.
+# APIs on Apple's required-reason list. The privacy manifest declares UserDefaults only, so the app's code
+# names none of these anywhere (`AppStorage` and `CFPreferences…` are UserDefaults by other doors). A
+# tripwire, not a proof: it knows these spellings only.
 REQUIRED_REASON_SYMBOLS = (
-    r"\bNSUserDefaults\b", r"\bUserDefaults\b", r"\bAppStorage\b",
+    r"\bNSUserDefaults\b", r"\bAppStorage\b", r"\bCFPreferences\w*",
     r"\bsystemUptime\b", r"\bmach_absolute_time\b",
     r"\bcreationDate\b", r"\bmodificationDate\b", r"\bcreationDateKey\b", r"\bcontentModificationDateKey\b",
     r"\bfstat\b", r"\bgetattrlist\w*", r"\bstatfs\b", r"\bstatvfs\b", r"\bfstatfs\b", r"\bfstatvfs\b",
     r"\bsystemFreeSize\b", r"\bsystemSize\b", r"\bvolumeAvailableCapacity\w*", r"\bvolumeTotalCapacity\w*",
     r"\bactiveInputModes\b",
 )
+# UserDefaults itself: SETTINGS_STORE and SETTINGS_STORE_TEST only.
+USER_DEFAULTS_SYMBOL = r"\bUserDefaults\b"
+# Another preferences domain (a shared container) and wiping one: only the store's test, which makes a
+# throwaway domain and removes it.
+DEFAULTS_DOMAIN_SYMBOLS = (r"\bsuiteName\b", r"\bremovePersistentDomain\b")
+# What the store file has no use for: it reads and writes its four keys only.
+SETTINGS_STORE_REFUSED = (r"\bregister\s*\(", r"\bdictionaryRepresentation\b", r"\bpersistentDomain\b",
+                          r"\bsetPersistentDomain\b", r"\bsetVolatileDomain\b", r"\bvolatileDomain\b")
 
 # The judge: the step that runs this file, written exactly like this in both workflows.
 CHECK_COMMAND = "python3 tools/check.py"
@@ -144,7 +175,7 @@ APP_RESULTS = "tools/app_results.py"
 COUNT_COMMAND = 'python3 tools/app_results.py count "$OUT"'
 
 TEXT_SUFFIXES = (".yml", ".yaml", ".swift", ".pbxproj", ".xcprivacy", ".plist", ".resolved", ".entitlements",
-                 ".xcconfig")
+                 ".xcconfig", ".xcscheme")
 TEXT_NAMES = (".gitignore",)
 
 
@@ -898,8 +929,10 @@ def rule_privacy_manifest(repo: Repo) -> list[str]:
     for key in ("NSPrivacyTrackingDomains", "NSPrivacyCollectedDataTypes"):
         if manifest.get(key) != []:
             fails.append(f"{PRIVACY}: {key} must be present and empty (nothing is collected)")
-    if not isinstance(manifest.get("NSPrivacyAccessedAPITypes"), list):
-        fails.append(f"{PRIVACY}: NSPrivacyAccessedAPITypes must be present (an array)")
+    if manifest.get("NSPrivacyAccessedAPITypes") != PRIVACY_ACCESSED_API_TYPES:
+        fails.append(f"{PRIVACY}: NSPrivacyAccessedAPITypes must be exactly one entry, "
+                     "NSPrivacyAccessedAPICategoryUserDefaults with the one reason CA92.1 (the settings); "
+                     f"found {manifest.get('NSPrivacyAccessedAPITypes')!r}")
     return fails
 
 
@@ -930,12 +963,76 @@ def rule_project_identity(repo: Repo) -> list[str]:
     return fails
 
 
+def app_configurations(text: str) -> list[tuple[str, str]]:
+    """The app target's build configurations in a project file, as (name, build settings text): the
+    `XCBuildConfiguration` objects whose settings give the bundle ID com.roundsmith.app."""
+    found = []
+    for m in re.finditer(r"isa = XCBuildConfiguration;(.*?)\n\t\t\};", text, re.S):
+        body = m.group(1)
+        settings = re.search(r"buildSettings = \{(.*?)\n\t\t\t\};", body, re.S)
+        name = re.search(r"^\t\t\tname = \"?([^\";]+)\"?;", body, re.M)
+        if settings and pbx_settings(settings.group(1), "PRODUCT_BUNDLE_IDENTIFIER", only="com.roundsmith.app"):
+            found.append((name.group(1) if name else "?", settings.group(1)))
+    return found
+
+
+def rule_release_plist(repo: Repo) -> list[str]:
+    """What can be said here about the Info.plist of the build that is uploaded, which only `ios.yml`
+    makes: the Release configuration of the app target exists and names the Info.plist file without a
+    condition, nothing rewrites the plist while building (no preprocessing, no script phase, no build
+    rule), the scheme archives Release and tests Debug, and `ios.yml` archives with `-configuration
+    Release`. It reads the workflow; it does not prove what is inside the archived app."""
+    fails = []
+    text = repo.files.get(PBXPROJ)
+    if text is None:
+        return [f"{PBXPROJ}: missing"]
+    configurations = app_configurations(text)
+    names = sorted(name for name, _ in configurations)
+    if names != ["Debug", "Release"]:
+        fails.append(f"{PBXPROJ}: the app target's configurations must be exactly Debug and Release, found {names}")
+    for name, settings in configurations:
+        if not re.search(r"^\s*INFOPLIST_FILE = [^;]+;", settings, re.M):
+            fails.append(f"{PBXPROJ}: the app's {name} configuration does not set INFOPLIST_FILE without a "
+                         "condition, so some builds of it would declare no background mode")
+        if not re.search(r"^\s*GENERATE_INFOPLIST_FILE = YES;", settings, re.M):
+            fails.append(f"{PBXPROJ}: the app's {name} configuration must keep GENERATE_INFOPLIST_FILE = YES "
+                         "(the Info.plist file holds the background mode only)")
+    for kind in ("PBXShellScriptBuildPhase", "PBXBuildRule"):
+        if kind in text:
+            fails.append(f"{PBXPROJ}: a {kind}; a script or a build rule could rewrite the built Info.plist "
+                         "where this check does not read")
+    for path in sorted(repo.files):
+        if path.endswith((".pbxproj", ".xcconfig", ".yml", ".yaml")):
+            m = re.search(r"INFOPLIST_(?:PREPROCESS\w*|PREFIX_HEADER|OTHER_PREPROCESSOR_FLAGS)", repo.files[path])
+            if m:
+                fails.append(f"{path}: {m.group(0)}; a preprocessed Info.plist could drop the background mode in "
+                             "one configuration")
+    scheme = repo.files.get(SCHEME)
+    if scheme is None:
+        fails.append(f"{SCHEME}: missing; the shared scheme says which configuration is archived and tested")
+    else:
+        for action, want in (("ArchiveAction", "Release"), ("TestAction", "Debug")):
+            got = re.findall(rf'<{action}\b[^>]*?\bbuildConfiguration\s*=\s*"([^"]*)"', scheme, re.S)
+            if got != [want]:
+                fails.append(f"{SCHEME}: {action} must build {want} (once), found {got or 'none'}")
+    ios = repo.files.get(IOS)
+    if ios is not None:
+        archives = [line for line in ios.splitlines() if re.search(r"\bxcodebuild\s+archive\b", line)]
+        if len(archives) != 1 or not re.search(r"\s-configuration\s+Release(?:\s|$)", archives[0]):
+            fails.append(f"{IOS}: the one `xcodebuild archive` line must say `-configuration Release` on that "
+                         "line; the command line overrides the scheme")
+        others = [value for value in re.findall(r"-configuration[\s=]+(\S+)", ios) if value != "Release"]
+        if others:
+            fails.append(f"{IOS}: `-configuration {others[0]}`; the release workflow builds Release only")
+    return fails
+
+
 def rule_background_modes(repo: Repo) -> list[str]:
     """Exactly `audio` (spoken cues with the screen locked), declared once: in `App/Roundsmith-Info.plist`,
     which both configurations of the app target name as INFOPLIST_FILE. A missing declaration fails too,
     because without it cues stop when the screen locks. Any other mode, and any other way of setting one
     (a build setting, another plist, a command line, an .xcconfig), fails."""
-    fails = []
+    fails = rule_release_plist(repo)
     modes: set[str] = set()
     declaring: set[str] = set()
     for path in repo.under("App/", ".pbxproj"):
@@ -1025,17 +1122,34 @@ def swift_text_fails(repo: Repo, paths: list[str], symbols: tuple[str, ...], why
     fails = []
     pattern = re.compile("|".join(symbols))
     for path in paths:
-        text = "\n".join(swift_code(line) for line in repo.files[path].splitlines())
-        for m in pattern.finditer(text):
-            number = text.count("\n", 0, m.start()) + 1
-            shown = " ".join(m.group(0).split())
-            fails.append(f"{path}:{number}: `{shown}` {why}")
+        # Two readings of the file, and a match in either counts. The first leaves out `//` comments only.
+        # The second also leaves out block comments and what string literals hold, so a `/* */` between a
+        # call and its label hides nothing. The second alone would not do: `swift_bare` loses its place
+        # after a raw string or a regex literal, and what the first reading catches must stay caught.
+        readings = ("\n".join(swift_code(line) for line in repo.files[path].splitlines()),
+                    "\n".join(swift_bare(repo.files[path])))
+        seen = set()
+        for text in readings:
+            for m in pattern.finditer(text):
+                number = text.count("\n", 0, m.start()) + 1
+                shown = " ".join(m.group(0).split())
+                if (number, shown) not in seen:
+                    seen.add((number, shown))
+                    fails.append(f"{path}:{number}: `{shown}` {why}")
     return fails
 
 
+def slash_in_code(line: str) -> bool:
+    """True when a Swift line has a `/` that is not in a `//` comment, a `/* */` comment mark or a plain
+    string literal: a regex literal (`/.../`, `#/.../#`) or a division."""
+    code = re.sub(r'"(?:\\.|[^"\\])*"', '""', swift_code(line))
+    return "/" in code.replace("/*", "").replace("*/", "")
+
+
 def rule_audio_one_place(repo: Repo) -> list[str]:
-    """The audio session, the engine, the synthesizer and every other player are named only under
-    App/Roundsmith/Audio/, and every `setCategory(` line there mixes with other audio."""
+    """The audio session, the engine, the synthesizer, the voices and every other player are named only
+    under App/Roundsmith/Audio/, and every `setCategory(` line there mixes with other audio. Nothing speaks
+    live but the sample in Settings, which never uses the app's audio session."""
     shipped = [p for p in repo.under("App/Roundsmith/", ".swift") + repo.under("Core/Sources/", ".swift")
                if not p.startswith(AUDIO_FOLDER)]
     fails = swift_symbol_fails(repo, shipped, AUDIO_SYMBOLS,
@@ -1047,6 +1161,35 @@ def rule_audio_one_place(repo: Repo) -> list[str]:
             if "setCategory" in code and ".mixWithOthers" not in code:
                 fails.append(f"{path}:{number}: `setCategory` without `.mixWithOthers` on the same line; the "
                              "session always mixes, so other apps' audio is never stopped")
+    everything = repo.under("App/", ".swift") + repo.under("Core/", ".swift")
+    fails += swift_symbol_fails(repo, everything, PERSONAL_VOICE_SYMBOLS,
+                                "asks for the user's Personal Voice, which needs a permission the app never "
+                                "requests")
+    # Live speech. `speak(` is called in one file. There, every synthesizer made is told not to use the
+    # app's audio session (one `usesApplicationAudioSession = false` per `AVSpeechSynthesizer(`), and the
+    # property is set to nothing else, there or anywhere.
+    for path in everything:
+        bare = swift_bare(repo.files[path])
+        speaks = [n for n, code in enumerate(bare, 1) if re.search(r"\bspeak\s*\(", code)]
+        named = [n for n, code in enumerate(bare, 1) if "usesApplicationAudioSession" in code]
+        if path != VOICE_PREVIEW:
+            fails += [f"{path}:{n}: `speak(` outside {VOICE_PREVIEW}; a workout's speech is rendered ahead and "
+                      "played as a cue, and only the sample in Settings is spoken live" for n in speaks]
+            fails += [f"{path}:{n}: `usesApplicationAudioSession` outside {VOICE_PREVIEW}" for n in named]
+            continue
+        whole = "\n".join(bare)
+        made = len(re.findall(r"\bAVSpeechSynthesizer\s*(?:\.\s*init\s*)?\(", whole))
+        off = len(re.findall(r"\.\s*usesApplicationAudioSession\s*=\s*false\b", whole))
+        if whole.count("usesApplicationAudioSession") != off:
+            fails.append(f"{path}: `usesApplicationAudioSession` is written as something other than "
+                         "`.usesApplicationAudioSession = false`; live speech never uses the app's audio session")
+        if re.search(r"\.\s*init\s*\(\s*\)", whole):
+            fails.append(f"{path}: `.init()` in {VOICE_PREVIEW}; write `AVSpeechSynthesizer()` so this check "
+                         "counts the synthesizers made")
+        if speaks and (made == 0 or made != off):
+            fails.append(f"{path}: {made} synthesizer(s) made and {off} told `usesApplicationAudioSession = "
+                         "false`; each one that speaks live must be told, so the app's audio session is "
+                         "active only while a workout runs")
     return fails
 
 
@@ -1085,6 +1228,11 @@ def rule_swiftdata_local(repo: Repo) -> list[str]:
                 if re.search(r'#"', line):
                     fails.append(f"{path}:{number}: a raw string (`#\"`) in {STORE_FACTORY}; this check cannot "
                                  "read past one, so the file that makes the stores has none")
+                if slash_in_code(line):
+                    fails.append(f"{path}:{number}: a `/` in code in {STORE_FACTORY} (a regex literal, or a "
+                                 "division); a regex literal can hold a quote that hides the rest of the file "
+                                 "from this check, so the file that makes the stores has no `/` outside "
+                                 "comments and strings")
         bare = swift_bare(repo.files[path])
         if path != STORE_FACTORY:
             whole = "\n".join(bare)
@@ -1169,10 +1317,27 @@ def rule_schema_v1_frozen(repo: Repo) -> list[str]:
 
 
 def rule_no_required_reason_api(repo: Repo) -> list[str]:
-    return swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"),
-                              REQUIRED_REASON_SYMBOLS,
-                              "is on Apple's required-reason API list and the privacy manifest declares none; "
-                              "using it is a privacy manifest change the reviewer reads first")
+    paths = repo.under("App/", ".swift") + repo.under("Core/", ".swift")
+    fails = swift_symbol_fails(repo, paths, REQUIRED_REASON_SYMBOLS,
+                               "is on Apple's required-reason API list and the privacy manifest does not declare "
+                               "it; using it is a privacy manifest change the reviewer reads first")
+    fails += swift_symbol_fails(repo, [p for p in paths if p not in (SETTINGS_STORE, SETTINGS_STORE_TEST)],
+                                (USER_DEFAULTS_SYMBOL,),
+                                f"is named only in {SETTINGS_STORE} (the settings, declared in the privacy "
+                                "manifest with reason CA92.1) and its test")
+    fails += swift_symbol_fails(repo, [p for p in paths if p != SETTINGS_STORE_TEST], DEFAULTS_DOMAIN_SYMBOLS,
+                                "reaches a preferences domain other than the app's own; the settings use "
+                                "`UserDefaults.standard` only (no shared container)")
+    if SETTINGS_STORE in repo.files:
+        fails += swift_symbol_fails(repo, [SETTINGS_STORE], SETTINGS_STORE_REFUSED,
+                                    "is more than the store needs: it reads and writes its four keys only")
+        for number, line in enumerate(repo.files[SETTINGS_STORE].splitlines(), 1):
+            code = swift_code(line)
+            if (re.search(r"\b(?:let|var)\b", code) and re.search(USER_DEFAULTS_SYMBOL, code)
+                    and not re.match(r"\s*private\s+(?:static\s+)?(?:let|var)\b", code)):
+                fails.append(f"{SETTINGS_STORE}:{number}: a UserDefaults property must be `private`, so "
+                             "nothing outside the store reaches the preferences through it")
+    return fails
 
 
 def rule_store_private(repo: Repo) -> list[str]:
@@ -1446,8 +1611,21 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "Core/Package.swift", '\nlet extra: Package.Dependency = .package(url: "https://example.com/x", from: "1.0.0")\n')),
         ("a tracked Package.resolved", lambda r: r.track("App/Roundsmith.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")),
     ]),
-    ("the privacy manifest declares no tracking and no collection", rule_privacy_manifest, [
+    ("the privacy manifest declares no tracking, no collection, and UserDefaults for CA92.1 only", rule_privacy_manifest, [
         ("no manifest", lambda r: r.drop(PRIVACY)),
+        ("a second API category", sub(
+            PRIVACY, r"(<key>NSPrivacyAccessedAPITypes</key>\s*<array>)",
+            r"\1<dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategorySystemBootTime</string>"
+            r"<key>NSPrivacyAccessedAPITypeReasons</key><array><string>35F9.1</string></array></dict>")),
+        ("a second reason", sub(PRIVACY, r"<string>CA92\.1</string>", "<string>CA92.1</string><string>1C8F.1</string>")),
+        ("another reason", sub(PRIVACY, r"<string>CA92\.1</string>", "<string>1C8F.1</string>")),
+        ("no reason", sub(PRIVACY, r"<array>\s*<string>CA92\.1</string>\s*</array>", "<array/>")),
+        ("another category", sub(PRIVACY, r"NSPrivacyAccessedAPICategoryUserDefaults",
+                                 "NSPrivacyAccessedAPICategoryFileTimestamp")),
+        ("the UserDefaults entry removed", sub(PRIVACY, r"<array>\s*<dict>[\s\S]*?</dict>\s*</array>", "<array/>")),
+        ("the accessed API key removed", sub(
+            PRIVACY, r"\s*<key>NSPrivacyAccessedAPITypes</key>\s*<array>\s*<dict>[\s\S]*?</dict>\s*</array>", "")),
+        ("the entry written twice", sub(PRIVACY, r"(<array>\s*)(<dict>[\s\S]*?</dict>)", r"\1\2\2")),
         ("tracking on", sub(PRIVACY, r"(<key>NSPrivacyTracking</key>\s*)<false/>", r"\1<true/>")),
         ("a collected data type", sub(
             PRIVACY, r"(<key>NSPrivacyCollectedDataTypes</key>\s*)<array/>",
@@ -1468,6 +1646,25 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
                                        r'\1\n\t\t\t\t"TARGETED_DEVICE_FAMILY[sdk=iphoneos*]" = "1,2";')),
     ]),
     ("the background mode is exactly audio, declared in App/Roundsmith-Info.plist", rule_background_modes, [
+        ("the plist named only for the Simulator in Release", lambda r: r.edit(PBXPROJ, lambda text: (
+            lambda head, sep, tail: head + '"INFOPLIST_FILE[sdk=iphonesimulator*]" = "Roundsmith-Info.plist";' + tail)(
+            *text.rpartition('INFOPLIST_FILE = "Roundsmith-Info.plist";')))),
+        ("a conditional INFOPLIST_FILE beside the unconditional one (the count check)", setting(
+            '"INFOPLIST_FILE[sdk=iphoneos*]" = "Roundsmith-Info.plist";')),
+        ("the generated Info.plist switched off in one configuration", sub(
+            PBXPROJ, r"^(\s*)GENERATE_INFOPLIST_FILE = YES;(\n\s*INFOPLIST_FILE)", r"\1GENERATE_INFOPLIST_FILE = NO;\2")),
+        ("the Release configuration renamed", sub(PBXPROJ, r"name = Release;", "name = Staging;", count=0)),
+        ("a script build phase in the project", append(
+            PBXPROJ, "\n/* mutant */ isa = PBXShellScriptBuildPhase; shellScript = \"plutil -remove UIBackgroundModes x\";\n")),
+        ("a build rule in the project", append(PBXPROJ, "\n/* mutant */ isa = PBXBuildRule;\n")),
+        ("a preprocessed Info.plist", setting("INFOPLIST_PREPROCESS = YES;")),
+        ("Info.plist preprocessor flags in an .xcconfig", add("App/Config.xcconfig", "INFOPLIST_OTHER_PREPROCESSOR_FLAGS = -DNO_AUDIO\n")),
+        ("the shared scheme deleted", lambda r: r.drop(SCHEME)),
+        ("a scheme that archives Debug", sub(SCHEME, r'(<ArchiveAction\s+buildConfiguration = )"Release"', r'\1"Debug"')),
+        ("a scheme that tests Release", sub(SCHEME, r'(<TestAction\s+buildConfiguration = )"Debug"', r'\1"Release"')),
+        ("a release archived as Debug", sub(IOS, r"-configuration Release", "-configuration Debug")),
+        ("a release archived with no configuration named", sub(IOS, r" -configuration Release", "")),
+        ("a release with the configuration on the next line", sub(IOS, r" -configuration Release \\\n", " \\\n            -configuration Release \\\n")),
         ("the declaration emptied", sub(BACKGROUND_PLIST, r"<array>\s*<string>audio</string>\s*</array>", "<array/>")),
         ("the key removed from the plist", sub(BACKGROUND_PLIST, r"<key>UIBackgroundModes</key>\s*<array>\s*<string>audio</string>\s*</array>", "")),
         ("the plist deleted and no longer named", lambda r: sub(
@@ -1506,6 +1703,28 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "<array><string>fetch</string></array></dict></array></plist>\n")),
     ]),
     ("audio APIs only in the audio layer, and the session always mixes", rule_audio_one_place, [
+        ("the phone's voices listed in a view", add(
+            "App/Roundsmith/Mutant.swift", "import AVFoundation\nlet voices = AVSpeechSynthesisVoice.speechVoices()\n")),
+        ("an utterance made in the settings folder", add(
+            "App/Roundsmith/Settings/Mutant.swift", "import AVFoundation\nlet u = AVSpeechUtterance(string: \"Go\")\n")),
+        ("Personal Voice asked for in the audio layer", add(
+            AUDIO_FOLDER + "Mutant.swift", "import AVFoundation\nfunc ask() { AVSpeechSynthesizer.requestPersonalVoiceAuthorization { _ in } }\n")),
+        ("live speech in the renderer", append(
+            AUDIO_FOLDER + "SpeechRenderer.swift", "\nfunc say(_ s: AVSpeechSynthesizer, _ u: AVSpeechUtterance) { s.speak(u) }\n")),
+        ("live speech with a space before the parenthesis", append(
+            AUDIO_FOLDER + "CueAudioEngine.swift", "\nfunc say(_ s: AVSpeechSynthesizer, _ u: AVSpeechUtterance) { s.speak (u) }\n")),
+        ("the sample speaking through the app's audio session", sub(
+            VOICE_PREVIEW, r"usesApplicationAudioSession = false", "usesApplicationAudioSession = true")),
+        ("the sample without the line that keeps it off the app's session", sub(
+            VOICE_PREVIEW, r"^\s*synthesizer\.usesApplicationAudioSession = false\n", "")),
+        ("the line that keeps the sample off the app's session only in a comment", sub(
+            VOICE_PREVIEW, r"synthesizer\.usesApplicationAudioSession = false", "// synthesizer.usesApplicationAudioSession = false")),
+        ("a second synthesizer in the sample file that is not told", append(
+            VOICE_PREVIEW, "\nlet second = AVSpeechSynthesizer()\n")),
+        ("the sample's synthesizer made with .init()", sub(
+            VOICE_PREVIEW, r"= AVSpeechSynthesizer\(\)\)", "= .init())")),
+        ("the app's session switched on for a synthesizer elsewhere", append(
+            AUDIO_FOLDER + "SpeechRenderer.swift", "\nfunc own(_ s: AVSpeechSynthesizer) { s.usesApplicationAudioSession = true }\n")),
         ("the session in a view", add("App/Roundsmith/Mutant.swift", "import AVFoundation\nlet s = AVAudioSession.sharedInstance()\n")),
         ("an engine in the view model folder", add("App/Roundsmith/Player/Mutant.swift", "import AVFoundation\nlet e = AVAudioEngine()\n")),
         ("live speech outside the audio layer", add("App/Roundsmith/Mutant.swift", "import AVFoundation\nlet s = AVSpeechSynthesizer()\n")),
@@ -1541,6 +1760,9 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("CODE_SIGN_ENTITLEMENTS in an .xcconfig", add("App/Config.xcconfig", "CODE_SIGN_ENTITLEMENTS = iCloud.plist\n")),
     ]),
     ("SwiftData stores are made in one file and never sync", rule_swiftdata_local, [
+        ("a regex literal in the factory that would hide the rest of the file", append(
+            STORE_FACTORY, '\nlet pattern = /"""/\n')),
+        ("an extended regex literal in the factory", append(STORE_FACTORY, '\nlet pattern = #/"/#\n')),
         ("a configuration without cloudKitDatabase", sub(STORE_FACTORY, r", cloudKitDatabase: \.none\)", ")")),
         ("an automatic CloudKit database", sub(STORE_FACTORY, r"cloudKitDatabase: \.none", "cloudKitDatabase: .automatic")),
         ("a private CloudKit database", sub(STORE_FACTORY, r"cloudKitDatabase: \.none",
@@ -1610,6 +1832,26 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a CloudKit container in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "let c = CKContainer.default()\n")),
     ]),
     ("no call wipes the store", rule_no_store_wipe, [
+        ("every row of a model deleted, a block comment before the label", add(
+            "App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContext) throws { try c.delete(/* all */ model: SavedWorkout.self) }\n")),
+        ("the store file overwritten, a block comment before the label", add(
+            "App/Roundsmith/Mutant.swift", "func blank(_ url: URL) throws { try Data().write(/* over */ to: url) }\n")),
+        ("the store file overwritten, a block comment over two lines before the label", add(
+            "App/Roundsmith/Mutant.swift", "func blank(_ url: URL) throws {\n    try Data().write(/* over\n the store */ to: url)\n}\n")),
+        ("a file handle for writing made from its type alone", add(
+            "App/Roundsmith/Mutant.swift", "func handle(_ url: URL) throws -> FileHandle {\n    let h: FileHandle = try .init(forWritingTo: url)\n    return h\n}\n")),
+        ("a file handle for updating made from its type alone", add(
+            "App/Roundsmith/Mutant.swift", "func handle(_ url: URL) throws -> FileHandle {\n    let h: FileHandle = try .init(forUpdating: url)\n    return h\n}\n")),
+        ("the C fopen on the store path", add("App/Roundsmith/Mutant.swift", "func blank(_ path: String) { _ = fopen(path, \"w\") }\n")),
+        ("the C open with write flags", add(
+            "App/Roundsmith/Mutant.swift", "func blank(_ path: String) { _ = open(path, O_WRONLY | O_TRUNC) }\n")),
+        ("the C open with its flags as a number", add("App/Roundsmith/Mutant.swift", "func blank(_ path: String) { _ = open(path, 1025) }\n")),
+        ("a write flag kept in a constant", add("App/Roundsmith/Mutant.swift", "let how = O_TRUNC\n")),
+        ("the C open behind its module name", add("App/Roundsmith/Mutant.swift", "func blank(_ path: String) { _ = Darwin.open(path, 1025) }\n")),
+        ("the C truncate on the store path", add("App/Roundsmith/Mutant.swift", "func blank(_ path: String) { _ = truncate(path, 0) }\n")),
+        ("the C ftruncate on a descriptor", add("App/Roundsmith/Mutant.swift", "func blank(_ fd: Int32) { _ = ftruncate(fd, 0) }\n")),
+        ("a file handle cut short", add(
+            "App/Roundsmith/Mutant.swift", "func blank(_ h: FileHandle) throws { try h.truncate(atOffset: 0) }\n")),
         ("deleteAllData on the container", add("App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContainer) { c.deleteAllData() }\n")),
         ("erase on the container", add("App/Roundsmith/Storage/Mutant.swift", "func reset(_ c: ModelContainer) throws { try c.erase() }\n")),
         ("erase in a test", add("App/RoundsmithTests/Mutant.swift", "func reset(_ c: ModelContainer) throws { try c.erase () }\n")),
@@ -1664,9 +1906,45 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a comment changed", sub(SCHEMA_V1, r"// FROZEN\.", "// Frozen.")),
         ("the file deleted", lambda r: r.drop(SCHEMA_V1)),
     ]),
-    ("no required-reason API while the privacy manifest declares none", rule_no_required_reason_api, [
+    ("required-reason API: UserDefaults in one file, nothing else", rule_no_required_reason_api, [
         ("UserDefaults in the app", add("App/Roundsmith/Mutant.swift", 'import Foundation\nUserDefaults.standard.set(true, forKey: "seeded")\n')),
+        ("UserDefaults in a settings view", add(
+            "App/Roundsmith/Settings/Mutant.swift", 'import SwiftUI\nlet on = UserDefaults.standard.bool(forKey: "settings.voice")\n')),
+        ("UserDefaults in the audio layer", add(
+            "App/Roundsmith/Audio/Mutant.swift", 'import Foundation\nlet id = UserDefaults.standard.string(forKey: "settings.voiceIdentifier")\n')),
+        ("UserDefaults in another test file", add(
+            "App/RoundsmithTests/Mutant.swift", "import Foundation\nlet d = UserDefaults.standard\n")),
+        ("UserDefaults in a UI test", add(
+            "App/RoundsmithUITests/Mutant.swift", "import Foundation\nlet d = UserDefaults.standard\n")),
         ("AppStorage in a view", add("App/Roundsmith/Mutant.swift", 'import SwiftUI\nstruct V { @AppStorage("voice") var voice = true }\n')),
+        ("@AppStorage in the settings folder", add(
+            "App/Roundsmith/Settings/Mutant.swift", 'import SwiftUI\nstruct V { @AppStorage("settings.voice") var voice = true }\n')),
+        ("AppStorage in the store file", append(
+            SETTINGS_STORE, 'struct Mutant { @AppStorage("settings.beeps") var beeps = true }\n')),
+        ("AppStorage in the store's test", append(
+            SETTINGS_STORE_TEST, 'struct Mutant { @AppStorage("settings.beeps") var beeps = true }\n')),
+        ("NSUserDefaults in the store file", append(SETTINGS_STORE, "let mutant = NSUserDefaults.standard\n")),
+        ("CFPreferences in the app", add(
+            "App/Roundsmith/Mutant.swift",
+            'import Foundation\nlet v = CFPreferencesCopyAppValue("k" as CFString, kCFPreferencesCurrentApplication)\n')),
+        ("CFPreferences in the store file", append(SETTINGS_STORE, "func mutant() { CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication) }\n")),
+        ("CFPreferences in the store's test", append(SETTINGS_STORE_TEST, "func mutant() { CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication) }\n")),
+        ("a shared container in the store file", sub(
+            SETTINGS_STORE, r"UserDefaults = \.standard", 'UserDefaults = UserDefaults(suiteName: "group.com.roundsmith.app")!')),
+        ("suiteName in another test file", add(
+            "App/RoundsmithTests/Mutant.swift", 'import Foundation\nlet d = UserDefaults(suiteName: "x")\n')),
+        ("suiteName without UserDefaults in the app", add(
+            "App/Roundsmith/Mutant.swift", 'import Foundation\nlet name: String? = nil\nlet d = Defaults(suiteName: name)\n')),
+        ("a domain wiped in the store file", append(
+            SETTINGS_STORE, 'func mutant() { UserDefaults.standard.removePersistentDomain(forName: "com.roundsmith.app") }\n')),
+        ("defaults registered in the store file", append(
+            SETTINGS_STORE, 'func mutant(_ d: Any) { register(defaults: ["settings.voice": true]) }\n')),
+        ("every key read in the store file", append(
+            SETTINGS_STORE, "func mutant() -> Int { UserDefaults.standard.dictionaryRepresentation().count }\n")),
+        ("the defaults property not private", sub(SETTINGS_STORE, r"private let defaults: UserDefaults", "let defaults: UserDefaults")),
+        ("a second defaults property, not private", append(
+            SETTINGS_STORE, "extension SettingsStore { static var shared = UserDefaults.standard }\n")),
+        ("system uptime in the store file", append(SETTINGS_STORE, "let mutant = ProcessInfo.processInfo.systemUptime\n")),
         ("UserDefaults in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation\nlet d = UserDefaults.standard\n")),
         ("system uptime", add("App/Roundsmith/Mutant.swift", "import Foundation\nlet t = ProcessInfo.processInfo.systemUptime\n")),
         ("mach_absolute_time", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation\nlet t = mach_absolute_time()\n")),
@@ -1700,6 +1978,9 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
 # background mode (`audio` too) would catch all its mutants and block the next card.
 ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
     ("the background mode is exactly audio, declared in App/Roundsmith-Info.plist", rule_background_modes, [
+        ("the scheme's archive action written on one line", sub(
+            SCHEME, r"<ArchiveAction\s+buildConfiguration", "<ArchiveAction buildConfiguration")),
+        ("a comment in the project about scripts", append(PBXPROJ, "\n/* this project runs no shell script and has no build rule */\n")),
         ("the plist written on one line", add(BACKGROUND_PLIST, info_plist("<array><string>audio</string></array>"))),
         ("the plist named through $(SRCROOT)", sub(
             PBXPROJ, r'INFOPLIST_FILE = "Roundsmith-Info\.plist";', 'INFOPLIST_FILE = "$(SRCROOT)/Roundsmith-Info.plist";', count=0)),
@@ -1709,12 +1990,20 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "App/Roundsmith/Settings.plist", '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict/></plist>\n')),
     ]),
     ("audio APIs only in the audio layer, and the session always mixes", rule_audio_one_place, [
+        ("speech named in a comment in a view", add("App/Roundsmith/Mutant.swift", "// the sample is spoken with speak( in Audio/\nlet x = 1\n")),
+        ("the voice types in a unit test", add(
+            "App/RoundsmithTests/Mutant.swift", "import AVFoundation\nlet voices = AVSpeechSynthesisVoice.speechVoices()\n")),
+        ("a view model that plays the sample through its protocol", add(
+            "App/Roundsmith/Settings/Mutant.swift", "func sample(_ preview: any VoicePreviewing) { preview.play(voiceIdentifier: nil) }\n")),
         ("the engine in a unit test", add("App/RoundsmithTests/Mutant.swift", "import AVFoundation\nlet engine = AVAudioEngine()\n")),
         ("the session named in a comment in a view", add("App/Roundsmith/Mutant.swift", "// AVAudioSession lives in Audio/\nlet x = 1\n")),
         ("ducking with mixing in the audio layer", add(
             AUDIO_FOLDER + "Mutant.swift", "try session.setCategory(.playback, mode: .default, options: [.mixWithOthers, .duckOthers])\n")),
     ]),
     ("SwiftData stores are made in one file and never sync", rule_swiftdata_local, [
+        ("a division in a view", add("App/Roundsmith/Mutant.swift", "let half = 10 / 2\n")),
+        ("a path with slashes in a string and a block comment in the factory", append(
+            STORE_FACTORY, "\n/* the store is one file */\nlet storeFolderNote = \"Library/Application Support\" // a/b\n")),
         ("a container held as a property", add(
             "App/Roundsmith/Storage/Mutant.swift", "import SwiftData\nfinal class Holder {\n    let container: ModelContainer\n"
             "    init(container: ModelContainer, name: String) { self.container = container }\n}\n")),
@@ -1732,6 +2021,12 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             'let storeNote = "ModelConfiguration( without cloudKitDatabase: .none would sync; [] too"\n')),
     ]),
     ("no call wipes the store", rule_no_store_wipe, [
+        ("the app's own open functions, called through their type", add(
+            "App/Roundsmith/Mutant.swift",
+            "func start(_ url: URL) -> StoreOpening {\n    _ = WheelForm(open: nil) { }\n    return StoreFactory.open(.disk(url))\n}\n"
+            "extension StoreFactory {\n    static func again(_ url: URL) -> StoreOpening { Self.open(.disk(url)) }\n}\n")),
+        ("a text cut short for display, and file calls named in a line comment", add(
+            "App/Roundsmith/Mutant.swift", "// never truncate( or fopen( a file here\nlet mode = Text.TruncationMode.tail\n")),
         ("a rollback of the context", add("App/Roundsmith/Storage/Mutant.swift", "func undo(_ c: ModelContext) { c.rollback() }\n")),
         ("an element taken out of a list, and a list renamed by its own method", add(
             "App/Roundsmith/Mutant.swift",
@@ -1747,7 +2042,24 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "func clean(_ folder: URL) throws {\n    try Data().write(to: folder.appending(path: \"x\"))\n"
             "    try FileManager.default.removeItem(at: folder)\n}\n")),
     ]),
-    ("no required-reason API while the privacy manifest declares none", rule_no_required_reason_api, [
+    ("the privacy manifest declares no tracking, no collection, and UserDefaults for CA92.1 only", rule_privacy_manifest, [
+        ("the entry's two keys in the other order", sub(
+            PRIVACY,
+            r"(<key>NSPrivacyAccessedAPIType</key>\s*<string>[^<]*</string>)(\s*)"
+            r"(<key>NSPrivacyAccessedAPITypeReasons</key>\s*<array>\s*<string>CA92\.1</string>\s*</array>)",
+            r"\3\2\1")),
+    ]),
+    ("required-reason API: UserDefaults in one file, nothing else", rule_no_required_reason_api, [
+        ("the store reads one more key the same way", append(
+            SETTINGS_STORE, 'extension SettingsStore {\n    private static let probe = "settings.probe"\n}\n')),
+        ("suiteName named in a comment in the store file", append(
+            SETTINGS_STORE, "// UserDefaults(suiteName:) is never used here\n")),
+        ("the store's test makes and removes a throwaway domain", append(
+            SETTINGS_STORE_TEST,
+            'func mutant() throws {\n    let name = "x"\n    let d = UserDefaults(suiteName: name)!\n'
+            "    d.removePersistentDomain(forName: name)\n}\n")),
+        ("UserDefaults named in a comment in a view", add(
+            "App/Roundsmith/Settings/Mutant.swift", "// The settings are kept in UserDefaults by SettingsStore.\nlet x = 1\n")),
         ("a row's own creation time", add(
             "App/Roundsmith/Mutant.swift", "let createdAt = Date()\nlet updatedAt = createdAt\n")),
         ("a file's size in a test", add(

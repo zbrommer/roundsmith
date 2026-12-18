@@ -14,7 +14,8 @@ struct QuickSession: Identifiable {
 }
 
 /// The entry screen: the saved workouts. Tap one to open the player; the row's menu edits, copies, moves
-/// and deletes it; "+" makes a new one, in the builder or with the quick generate form.
+/// and deletes it; "+" makes a new one, in the builder or with the quick generate form; the gear opens
+/// Settings.
 struct WorkoutListView: View {
     private enum AfterSheet {
         case start(Workout)
@@ -27,6 +28,7 @@ struct WorkoutListView: View {
     @State private var session: PlayerSession?
     @State private var quick: QuickSession?
     @State private var builder: BuilderSession?
+    @State private var settings: SettingsSession?
     /// What the quick generate form asked for, done once its sheet has gone.
     @State private var afterSheet: AfterSheet?
     @State private var pendingDelete: StoredWorkout?
@@ -51,6 +53,19 @@ struct WorkoutListView: View {
                         EditButton()
                             .accessibilityIdentifier("list.edit")
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        settings = SettingsSession(model: SettingsViewModel(
+                            store: services.settings,
+                            voices: services.voices,
+                            preview: services.preview,
+                            haptics: services.haptics
+                        ))
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .accessibilityIdentifier("list.settings")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -92,6 +107,9 @@ struct WorkoutListView: View {
                     afterSheet = .editSteps(workout)
                 }
             }
+        }
+        .sheet(item: $settings) { settings in
+            SettingsView(model: settings.model)
         }
         .confirmationDialog(
             pendingDelete.map { WorkoutListViewModel.deleteTitle(for: $0) } ?? "",
@@ -156,7 +174,7 @@ struct WorkoutListView: View {
             switch row.content {
             case .workout(let workout):
                 Button {
-                    open(workout)
+                    openPlayer(workout)
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.name)
@@ -259,12 +277,15 @@ struct WorkoutListView: View {
 
     // MARK: Actions
 
-    private func open(_ workout: Workout) {
+    /// Opens the player with the settings as they are now. The player keeps them for its whole run:
+    /// Settings cannot be reached while a player is open.
+    private func openPlayer(_ workout: Workout) {
         session = PlayerSession(model: PlayerViewModel(
             workout: workout,
             audio: services.audio,
             haptics: services.haptics,
-            screen: services.screen
+            screen: services.screen,
+            settings: services.settings.load()
         ))
     }
 
@@ -282,7 +303,7 @@ struct WorkoutListView: View {
         afterSheet = nil
         switch pending {
         case .start(let workout):
-            open(workout)
+            openPlayer(workout)
         case .editSteps(let workout):
             openBuilder(model.makeBuilder(starting: workout))
         }

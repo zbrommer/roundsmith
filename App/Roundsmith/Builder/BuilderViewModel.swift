@@ -26,6 +26,12 @@ final class BuilderViewModel {
     /// True once the workout has been saved. A second press then saves nothing.
     private(set) var isSaved = false
 
+    /// The last delete, kept so it can be undone. It counts only while the blocks are as it left them.
+    private var lastRemoval: WorkoutDraft.Removal?
+    /// Goes up with every delete, so the screen can tell two deletes apart that read the same
+    /// ("Deleted “Work”" twice).
+    private(set) var deleteCount = 0
+
     @ObservationIgnored private let store: any WorkoutStoring
     @ObservationIgnored private let initial: WorkoutDraft
 
@@ -102,12 +108,33 @@ final class BuilderViewModel {
         draft.update(id, to: block)
     }
 
+    /// Deleting does not ask first: the delete can be undone until the blocks change again.
     func deleteBlock(_ id: UUID) {
-        draft.delete(id)
+        if let removal = draft.delete(id) {
+            lastRemoval = removal
+            deleteCount += 1
+        }
     }
 
     func deleteBlocks(atOffsets offsets: IndexSet) {
-        draft.delete(atOffsets: offsets)
+        if let removal = draft.delete(atOffsets: offsets) {
+            lastRemoval = removal
+            deleteCount += 1
+        }
+    }
+
+    /// "Deleted “Chair squat”": what Undo would bring back. Nil when there is nothing to undo: nothing was
+    /// deleted, the blocks have changed since, or the workout is saved.
+    var undoLine: String? {
+        guard !isSaved, let lastRemoval, draft.canRestore(lastRemoval) else { return nil }
+        return lastRemoval.summary
+    }
+
+    /// Puts the last deleted blocks back where they were.
+    func undoDelete() {
+        guard undoLine != nil, let removal = lastRemoval else { return }
+        draft.restore(removal)
+        lastRemoval = nil
     }
 
     func duplicate(_ id: UUID) {

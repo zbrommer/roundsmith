@@ -17,4 +17,11 @@ final class SilentCueAudio: CuePlaying {
     func schedule(_ cues: [Cue], immediate: Cue?, now: Date, deadline: Date?) {}
     func end() {}
 }
+
+/// A sample that says nothing, for UI tests, chosen by the same launch argument.
+@MainActor
+final class SilentVoicePreview: VoicePreviewing {
+    func play(voiceIdentifier: String?) {}
+    func stop() {}
+}
 #endif

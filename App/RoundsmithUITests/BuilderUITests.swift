@@ -186,6 +186,7 @@ final class BuilderUITests: RoundsmithUITestCase {
         let moveDown = app.buttons["Move down"]
         XCTAssertTrue(moveDown.waitForExistence(timeout: 5), "the block menu did not open")
         XCTAssertFalse(app.buttons["Move up"].isEnabled, "the first block can be moved up")
+        XCTAssertTrue(app.buttons["Edit step"].exists, "a step's menu does not offer Edit step")
         shoot(app, "40-block-menu")
         moveDown.tap()
         XCTAssertTrue(wait(for: first, toMatch: "label == %@", secondLabel), "Move down did not move the block")
@@ -202,6 +203,21 @@ final class BuilderUITests: RoundsmithUITestCase {
         XCTAssertTrue(delete.waitForExistence(timeout: 5), "the copy's menu did not open")
         delete.tap()
         XCTAssertTrue(wait(for: total, toMatch: "label == %@", "Total 21:30 · 21 steps"), "Delete did not remove the copy")
+
+        // Delete did not ask, so it can be undone: the bar says what went, and Undo puts it back.
+        let undoLine = app.staticTexts["builder.undoLine"]
+        XCTAssertTrue(undoLine.waitForExistence(timeout: 5), "a deleted block cannot be brought back")
+        XCTAssertTrue(undoLine.label.hasPrefix("Deleted “"), "the undo bar says: \(undoLine.label)")
+        shoot(app, "49-builder-undo")
+        app.buttons["builder.undo"].tap()
+        XCTAssertTrue(wait(for: total, toMatch: "label != %@", "Total 21:30 · 21 steps"), "Undo did not bring the block back")
+        XCTAssertEqual(app.buttons["block.1"].label, secondLabel, "Undo did not put the block back where it was")
+        XCTAssertTrue(wait(for: undoLine, toMatch: "exists == false"), "the undo bar stayed after Undo")
+        // Delete it again, for good this time.
+        app.buttons["block.menu.1"].tap()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "the copy's menu did not open a second time")
+        delete.tap()
+        XCTAssertTrue(wait(for: total, toMatch: "label == %@", "Total 21:30 · 21 steps"), "the second Delete did not remove the copy")
         shoot(app, "41-builder-reordered")
 
         // Save: the same row has the new name and the new order.
@@ -255,8 +271,13 @@ final class BuilderUITests: RoundsmithUITestCase {
         XCTAssertTrue(block.label.contains("Squat, Lunge"), "the block row says: \(block.label)")
         XCTAssertTrue(block.label.contains("2 rounds · 0:30 work · 0:30 rest"), "the block row says: \(block.label)")
 
-        // Change it step by step: four rounds. 4 x 30 + 3 x 30 = 210 s.
-        block.tap()
+        // Change it step by step: four rounds. 4 x 30 + 3 x 30 = 210 s. The menu names the block for
+        // what it is.
+        app.buttons["block.menu.0"].tap()
+        let editBlock = app.buttons["Edit repeat block"]
+        XCTAssertTrue(editBlock.waitForExistence(timeout: 5), "a repeat block's menu does not offer Edit repeat block")
+        XCTAssertFalse(app.buttons["Edit step"].exists, "a repeat block's menu calls it a step")
+        editBlock.tap()
         let rounds = app.buttons["repeat.rounds"]
         XCTAssertTrue(rounds.waitForExistence(timeout: 10), "the block did not open its editor")
         XCTAssertEqual(rounds.label, "Rounds, 2 · one per exercise")

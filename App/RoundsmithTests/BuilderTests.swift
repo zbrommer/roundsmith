@@ -193,6 +193,92 @@ struct BuilderViewModelTests {
         #expect(list.makeBuilder(editing: damaged) == nil)
     }
 
+    @Test func aDeletedBlockCanBeBroughtBackUntilTheBlocksChange() throws {
+        let workout = Workout(name: "Legs", blocks: [
+            .step(WorkoutStep(name: "March", seconds: 60, kind: .warmUp)),
+            .repeating(RepeatBlock(rounds: 2, workSeconds: 30, restSeconds: 10, exercises: ["Squat", "Lunge"])),
+            .step(WorkoutStep(name: "Walk", seconds: 90, kind: .coolDown)),
+        ])
+        let id = try #require(try store.all().first?.id)
+        let model = BuilderViewModel(store: store, editing: id, workout: workout)
+        let original = model.draft
+        #expect(model.undoLine == nil)
+
+        // Delete from the menu: the bar says what went, and Undo puts it back where it was.
+        model.deleteBlock(original.items[1].id)
+        #expect(model.draft.workout.blocks.count == 2)
+        #expect(model.undoLine == "Deleted repeat block")
+        model.undoDelete()
+        #expect(model.draft == original)
+        #expect(model.undoLine == nil)
+        #expect(!model.isDirty)
+
+        // Delete by swiping: the same.
+        model.deleteBlocks(atOffsets: IndexSet(integer: 0))
+        #expect(model.undoLine == "Deleted “March”")
+        model.undoDelete()
+        #expect(model.draft == original)
+
+        // A second delete replaces the first: Undo brings back the last one only. Each delete counts,
+        // so the screen announces both even when they read the same.
+        let counted = model.deleteCount
+        model.deleteBlock(original.items[0].id)
+        model.deleteBlock(original.items[2].id)
+        #expect(model.deleteCount == counted + 2)
+        #expect(model.undoLine == "Deleted “Walk”")
+        model.undoDelete()
+        #expect(model.draft.workout.blocks == [workout.blocks[1], workout.blocks[2]])
+        #expect(model.undoLine == nil)
+        model.undoDelete()
+        #expect(model.draft.workout.blocks == [workout.blocks[1], workout.blocks[2]])
+    }
+
+    @Test func undoIsWithdrawnWhenTheBlocksChangeAndStaysThroughARename() throws {
+        let workout = Workout(name: "Legs", blocks: [
+            .step(WorkoutStep(name: "March", seconds: 60, kind: .warmUp)),
+            .step(WorkoutStep(name: "Walk", seconds: 90, kind: .coolDown)),
+        ])
+        let model = BuilderViewModel(store: store, starting: workout)
+        model.deleteBlock(model.draft.items[0].id)
+        #expect(model.undoLine != nil)
+
+        // The name is not a block: Undo stays.
+        model.draft.name = "Legs day"
+        #expect(model.undoLine == "Deleted “March”")
+
+        // A block added: putting the old one back "where it was" no longer means anything.
+        _ = model.addStep()
+        #expect(model.undoLine == nil)
+        let changed = model.draft
+        model.undoDelete()
+        #expect(model.draft == changed)
+    }
+
+    @Test func aSavedWorkoutOffersNoUndo() throws {
+        let workout = Workout(name: "Legs", blocks: [
+            .step(WorkoutStep(name: "March", seconds: 60, kind: .warmUp)),
+            .step(WorkoutStep(name: "Walk", seconds: 90, kind: .coolDown)),
+        ])
+        let model = BuilderViewModel(store: store, starting: workout)
+        model.deleteBlock(model.draft.items[0].id)
+        #expect(model.save() != nil)
+        #expect(model.undoLine == nil)
+        model.undoDelete()
+        #expect(model.draft.workout.blocks.count == 1)
+    }
+
+    @Test func deletingABlockThatIsNotThereOffersNoUndo() {
+        let model = BuilderViewModel(store: store)
+        model.deleteBlock(UUID())
+        model.deleteBlocks(atOffsets: IndexSet(integer: 3))
+        #expect(model.undoLine == nil)
+    }
+
+    @Test func theMenuNamesWhatItOpens() {
+        #expect(BuilderView.editTitle(for: .step(WorkoutDraft.newStep)) == "Edit step")
+        #expect(BuilderView.editTitle(for: .repeating(WorkoutDraft.newRepeat)) == "Edit repeat block")
+    }
+
     @Test func theWordsForABlock() {
         let block = RepeatBlock(rounds: 6, workSeconds: 30, restSeconds: 90, exercises: ["Squat", "Lunge"])
         #expect(BuilderViewModel.repeatLine(block) == "6 rounds · 0:30 work · 1:30 rest")

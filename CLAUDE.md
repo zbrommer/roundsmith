@@ -34,7 +34,7 @@ Both exist; keep them true in the branch that changes what they describe.
 ## Rules every change keeps
 
 ### Privacy: nothing collected, nothing sent
-- The app makes no network request and collects nothing. The App Store privacy label is "Data Not Collected" and the privacy manifest says the same. Workouts and settings stay in the app's own storage on the phone.
+- The app makes no network request and collects nothing. The App Store privacy label is "Data Not Collected" and the privacy manifest says the same. Workouts and settings stay in the app's own storage on the phone. Settings are kept in the app's own preferences (UserDefaults), declared in the privacy manifest with reason CA92.1; nothing else uses a required-reason API.
 - No networking API, analytics, crash reporter or third-party package enters the app. `tools/check.py` fails on one.
 - A feature that would change this (HealthKit, iCloud sync, any account) is the owner's decision before any code.
 
@@ -50,7 +50,9 @@ Both exist; keep them true in the branch that changes what they describe.
 
 ### Audio
 - The `audio` background mode is declared only because spoken cues must play with the screen locked. Nothing else may rely on it, and the App Review note explains it (`ios-release` skill).
-- The audio session, the engine and the speech synthesizer are named only in `App/Roundsmith/Audio/`. The session is active, and the engine runs, only while a workout is running; `tools/check.py` fails on any other background mode or keep-alive API.
+- The audio session, the engine, the speech synthesizer and the voices are named only in `App/Roundsmith/Audio/`. The session is active, and the engine runs, only while a workout is running; `tools/check.py` fails on any other background mode or keep-alive API.
+- A workout with voice and beeps both switched off in Settings has no cue: it activates no session and runs no engine, so nothing keeps the app alive behind a locked screen.
+- The voice sample in Settings is the only live speech. It never uses the app's audio session (`usesApplicationAudioSession = false`); `tools/check.py` holds it to one file and that line.
 - Cues duck other audio and never stop it. A change to the audio session, the background mode or cue scheduling is checked on a real phone before it ships.
 
 ### Display

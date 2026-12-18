@@ -78,6 +78,19 @@ public struct QuickForm: Sendable, Hashable {
         )
     }
 
+    /// True when the form says something a new form does not: closing it would lose what was entered.
+    /// Rows are compared by what they say, so an added row that is still empty is not a change.
+    public var hasEntries: Bool {
+        let fresh = QuickForm()
+        return name != fresh.name
+            || exercises.names != fresh.exercises.names
+            || workSeconds != fresh.workSeconds
+            || restSeconds != fresh.restSeconds
+            || rounds != fresh.rounds
+            || warmUpSeconds != fresh.warmUpSeconds
+            || coolDownSeconds != fresh.coolDownSeconds
+    }
+
     /// Everything `validate()` reports about `workout`.
     public var issues: [ValidationIssue] {
         workout.validate()

@@ -85,14 +85,14 @@ enum StoreFactory {
     static func openForLaunch(arguments: [String] = ProcessInfo.processInfo.arguments) -> StoreOpening {
         #if DEBUG
         if arguments.contains(emptyStoreArgument) {
-            return open(.memory(name: "ui-empty-\(UUID().uuidString)"), prepare: { try $0.seedIfNeeded(starters: []) })
+            return Self.open(.memory(name: "ui-empty-\(UUID().uuidString)"), prepare: { try $0.seedIfNeeded(starters: []) })
         }
         if arguments.contains(memoryStoreArgument) {
-            return open(.memory(name: "ui-\(UUID().uuidString)"))
+            return Self.open(.memory(name: "ui-\(UUID().uuidString)"))
         }
         #endif
         do {
-            return open(.disk(try productionURL()))
+            return Self.open(.disk(try productionURL()))
         } catch {
             return .failed(title: openFailedTitle, detail: detail(of: error))
         }
