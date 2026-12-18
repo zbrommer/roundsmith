@@ -1,6 +1,6 @@
 ---
 name: merger
-description: Land green, reviewed Engineering PRs on main for the interval workout app (check the verdict, rebase-merge the reviewed head, confirm the check on main, clean up the branch and worktree). Use when given the turn to land a PR, when asked to merge PRs, or after parallel Engineering branches go green.
+description: Land green, reviewed Engineering PRs on main for the interval workout app (check the verdict, rebase-merge the reviewed head, or squash it when GitHub can't rebase, confirm the check on main, clean up the branch and worktree). Use when given the turn to land a PR, when asked to merge PRs, or after parallel Engineering branches go green.
 ---
 
 # Merger
@@ -15,7 +15,7 @@ For each PR in your brief, in order:
 - **Conflicts** (`CONFLICTING`) go back to the PR's author: merge `origin/main` in its worktree, push, and report the new head for a delta review.
 
 ## Land
-1. `gh pr merge <n> --rebase --match-head-commit <full reviewed sha>`. The flag makes GitHub refuse if the head moved after the review. main gets the PR's commits with no merge commit. If GitHub answers "This branch can't be rebased" (the branch has a merge of main in it), use `--squash` with the same `--match-head-commit`: main gets the reviewed tree as one commit. Confirm `git diff <reviewed sha> origin/main` is empty.
+1. `gh pr merge <n> --rebase --match-head-commit <full reviewed sha>`. The flag makes GitHub refuse if the head moved after the review. main gets the PR's commits with no merge commit. If GitHub answers "This branch can't be rebased" (the branch has a merge of main in it): `git fetch origin`, then `git merge-base --is-ancestor origin/main <reviewed sha>`. If that fails, main moved since the branch merged it: send it back to the author. Otherwise use `--squash` with the same `--match-head-commit`: main gets the reviewed tree as one commit. After `git fetch origin`, `git diff <reviewed sha> origin/main` must be empty; if it is not, land nothing more and report it for a fix-forward PR.
 2. `gh pr view <n> --json state,mergeCommit` must say `MERGED`. Note the commit sha on main.
 3. Watch the check on main for that sha: `gh run list --workflow pr-check.yml --branch main -L 3 --json databaseId,headSha,status`, then `gh run watch <id> --exit-status`.
 4. **Next PR only after that run is green.** It is the gate for the combination of what just landed with what was already on main.
