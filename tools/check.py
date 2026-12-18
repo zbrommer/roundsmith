@@ -22,8 +22,9 @@ import re
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
-from typing import Callable, NamedTuple
+from typing import Any, Callable, NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -166,6 +167,12 @@ MAIN_GUARD = ('[ "$GITHUB_REF" = "refs/heads/main" ] || '
 IOS_SELECT_XCODE_SHA256 = "be4fd79c7d76dcaa0d9b6b260f877b1f3097c1391bd78ffd1a89958fa0971ef1"
 IOS_JOB_KEYS = {"runs-on", "timeout-minutes", "env", "steps"}
 IOS_JOB_ENV = {"XCODE", "XCODE_BUILD"}
+
+# The script that judges the Mac job's test results, and the step of pr-check.yml that runs it, written
+# exactly like this: no pipe, no `||`, no second line, no key but `name:` beside it. Anything added could
+# throw the script's exit code away. The script writes the step summary itself.
+APP_RESULTS = "tools/app_results.py"
+COUNT_COMMAND = 'python3 tools/app_results.py count "$OUT"'
 
 TEXT_SUFFIXES = (".yml", ".yaml", ".swift", ".pbxproj", ".xcprivacy", ".plist", ".resolved", ".entitlements",
                  ".xcconfig", ".xcscheme")
@@ -704,6 +711,27 @@ def rule_judge(repo: Repo) -> list[str]:
                 fails.append(f"{path}: besides the check step, the job `check` may hold only the checkout (with "
                              f"{CHECKOUT_WITH}) and steps that run {sorted(CHECK_JOB_COMMANDS)}; a step before "
                              f"the check could change what it judges (step keys: {sorted(step)})")
+    return fails
+
+
+def rule_app_results(repo: Repo) -> list[str]:
+    """The Mac job's verdict comes from tools/app_results.py, and nothing in the step that runs it can
+    turn a failed count into a pass: the `app` job of pr-check.yml has exactly one step that names
+    `app_results.py count`, its `run:` is COUNT_COMMAND and nothing else, and it has no other key but
+    `name:` (no `if:`, `env:` or `shell:`)."""
+    fails = []
+    if APP_RESULTS not in repo.paths:
+        fails.append(f"{APP_RESULTS}: missing; the Mac job's tests are counted by it")
+    steps = (workflow_jobs(repo.files.get(PR_CHECK, "")) or {}).get("app")
+    if not steps:
+        return fails + [f"{PR_CHECK}: the steps of the job `app` could not be read"]
+    counting = [step for step in steps
+                if any("app_results.py" in line and "count" in line for line in scalar(step.get("run", ("", []))))]
+    exact = [step for step in counting if set(step) == {"name", "run"} and scalar(step["run"]) == [COUNT_COMMAND]]
+    if len(counting) != 1 or len(exact) != 1:
+        fails.append(f"{PR_CHECK}: the job `app` must have exactly one step that counts the test results, "
+                     f"written as `run: {COUNT_COMMAND}` with no other key but `name:`; found {len(counting)} "
+                     f"counting step(s), {len(exact)} written exactly so")
     return fails
 
 
@@ -1344,6 +1372,18 @@ def append(path: str, text: str) -> Callable[[Repo], Repo]:
     return lambda repo: repo.edit(path, lambda old: old + text)
 
 
+def drop_path(path: str) -> Callable[[Repo], Repo]:
+    """A mutant in which a tracked file that no rule reads as text is gone."""
+    def change(repo: Repo) -> Repo:
+        if path not in repo.paths:
+            raise MutantError(f"{path} is not in the repo")
+        return repo._replace(paths=repo.paths - {path})
+    return change
+
+
+COUNT_LINE = r'^(        run: python3 tools/app_results\.py count "\$OUT")$'
+COUNT_STEP = r"^(      - name: Count tests and screenshots\n)"
+
 RUN_INJECTION = (
     "\n  mutant:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n"
     "      - run: |\n          echo \"${{ github.event.pull_request.title }}\"\n"
@@ -1507,6 +1547,26 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             r"\2\1")),
         ("a second ios.yml job without the guard", append(
             IOS, "\n  extra:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - run: echo hi\n")),
+    ]),
+    ("the Mac job's test results are counted by tools/app_results.py", rule_app_results, [
+        ("the count piped into tee", sub(PR_CHECK, COUNT_LINE, r'\1 | tee -a "$GITHUB_STEP_SUMMARY"')),
+        ("the count's exit code thrown away with || true", sub(PR_CHECK, COUNT_LINE, r"\1 || true")),
+        ("the count's exit code thrown away with || :", sub(PR_CHECK, COUNT_LINE, r"\1 || :")),
+        ("the count followed by ; true", sub(PR_CHECK, COUNT_LINE, r"\1; true")),
+        ("set +e before the count", sub(PR_CHECK, COUNT_LINE, r"        run: |\n          set +e\n          " + COUNT_COMMAND.replace("\\", "\\\\"))),
+        ("exit 0 after the count", sub(PR_CHECK, COUNT_LINE, r"        run: |\n          " + COUNT_COMMAND + r"\n          exit 0")),
+        ("the count in the background", sub(PR_CHECK, COUNT_LINE, r"\1 &")),
+        ("the count step with an if:", sub(PR_CHECK, COUNT_STEP, r"\1        if: always()\n")),
+        ("the count step with an env:", sub(PR_CHECK, COUNT_STEP, r"\1        env:\n          OUT: elsewhere\n")),
+        ("the count step in another shell", sub(PR_CHECK, COUNT_STEP, r"\1        shell: echo {0}\n")),
+        ("the count step removed", sub(PR_CHECK, r"^      - name: Count tests and screenshots\n        run: .*\n", "")),
+        ("another script counts", sub(PR_CHECK, COUNT_LINE, r'        run: python3 tools/other.py count "$OUT"')),
+        ("a second counting step that may fail", sub(
+            PR_CHECK, COUNT_STEP, r'      - name: Count first\n        run: python3 tools/app_results.py count "$OUT" || true\n\1')),
+        ("the count in another job", lambda r: r.edit(PR_CHECK, lambda t: (
+            lambda step: t.replace(step, "") + "\n  count:\n    runs-on: ubuntu-24.04\n"
+            "    timeout-minutes: 5\n    steps:\n" + step)(re.search(r"      - name: Count tests and screenshots\n        run: .*\n", t).group(0)))),
+        ("the script deleted", drop_path(APP_RESULTS)),
     ]),
     ("Core/ imports Foundation only", rule_core_foundation_only, [
         ("SwiftUI in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "import SwiftUI\n")),
@@ -2048,6 +2108,183 @@ def run_rules(repo: Repo) -> tuple[list[str], list[str], int, int]:
 
 
 # ---------------------------------------------------------------------------------------------------------
+# tools/app_results.py: results it must refuse, and results it must accept
+# ---------------------------------------------------------------------------------------------------------
+
+def load_app_results() -> Any:
+    """tools/app_results.py as a module, from its text. Nothing is written (no bytecode file) and the
+    script's command line does not run. Raises when the file is missing or cannot be loaded."""
+    path = ROOT / APP_RESULTS
+    module = types.ModuleType("app_results")
+    module.__file__ = str(path)
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)
+    return module
+
+
+def result_summary(passed: int, failures: tuple[str, ...] = (), result: str | None = None) -> dict[str, Any]:
+    """A summary as `xcresulttool get test-results summary` writes it, with the keys that are read."""
+    return {"result": result or ("Failed" if failures else "Passed"), "passedTests": passed,
+            "failedTests": len(failures), "skippedTests": 0,
+            "testFailures": [{"testIdentifierString": name, "testName": name.split("/")[-1],
+                              "targetName": "RoundsmithUITests", "failureText": "XCTAssertTrue failed"}
+                             for name in failures]}
+
+
+def result_tests(results: dict[str, str]) -> dict[str, Any]:
+    """A list of tests as `xcresulttool get test-results tests` writes it: plan, bundle, suite, test case."""
+    suites: dict[str, list[dict[str, Any]]] = {}
+    for identifier, result in results.items():
+        suites.setdefault(identifier.split("/")[0], []).append(
+            {"nodeType": "Test Case", "name": identifier.split("/")[-1], "nodeIdentifier": identifier, "result": result})
+    return {"testNodes": [{"nodeType": "Test Plan", "name": "Roundsmith", "children": [
+        {"nodeType": "UI test bundle", "name": "RoundsmithUITests", "children": [
+            {"nodeType": "Test Suite", "name": name, "children": cases} for name, cases in suites.items()]}]}]}
+
+
+def result_bundle(results: dict[str, str], result: str | None = None) -> dict[str, Any]:
+    failed = tuple(name for name, value in results.items() if value == "Failed")
+    passed = sum(1 for value in results.values() if value == "Passed")
+    return {"summary": result_summary(passed, failed, result), "tests": result_tests(results)}
+
+
+UNIT_OK = {"SuiteTests/first()": "Passed", "SuiteTests/second()": "Passed", "CueTests/sound()": "Passed"}
+UI_OK = {"ListUITests/testOpen()": "Passed", "ListUITests/testMove()": "Passed", "FormUITests/testType()": "Passed"}
+UI_ONE_FAILED = {**UI_OK, "FormUITests/testType()": "Failed"}
+UNIT_ONE_FAILED = {**UNIT_OK, "CueTests/sound()": "Failed"}
+
+
+def result_state(**changes: Any) -> dict[str, Any]:
+    """A run that passed at once, with `changes` laid over it."""
+    state = {"unit": result_bundle(UNIT_OK), "unit-repeat": None, "ui": result_bundle(UI_OK), "ui-repeat": None,
+             "screenshots": 5}
+    renamed = {key.replace("_", "-"): value for key, value in changes.items()}
+    return {**state, **renamed}
+
+
+def refused(state: dict[str, Any]) -> Callable[[Any], bool]:
+    return lambda module: bool(module.judge(state).problems)
+
+
+def accepted(state: dict[str, Any], line: str | None = None, *named: str) -> Callable[[Any], bool]:
+    """Passed, with exactly `line` as the last line or, after a repeat, with the mark and every name in it."""
+    def check(module: Any) -> bool:
+        verdict = module.judge(state)
+        if verdict.problems:
+            return False
+        if line is not None:
+            return verdict.line == line and not verdict.repeated
+        return "on the second attempt" in verdict.line and all(name in verdict.line for name in named)
+    return check
+
+
+SKIP_TESTS = result_tests({
+    "ListUITests/testOpen()": "Passed", "FormUITests/testType()": "Failed", "FormUITests/testNever()": "unknown",
+    "ListUITests/test$(touch x)()": "Passed", "ListUITests/testA; rm -rf b()": "Passed",
+    "Outer/Inner/testNested()": "Passed", "ListUITests/-only-testing:Other()": "Passed"})
+MANIFEST_FIRST = [{"testIdentifier": "ListUITests/testOpen()", "attachments": [{"exportedFileName": "a.png"}]},
+                  {"testIdentifier": "FormUITests/testType()", "attachments": [{"exportedFileName": "b.png"}]}]
+MANIFEST_SECOND = [{"testIdentifier": "FormUITests/testType()", "attachments": [{"exportedFileName": "c.png"}]}]
+
+# (what the case shows, "refused" or "accepted", a check of the loaded script that is true when it does so)
+RESULT_CASES: list[tuple[str, str, Callable[[Any], bool]]] = [
+    ("a run that passed at once", "accepted",
+     accepted(result_state(), "6 passed, 0 failed, 0 skipped, 5 screenshot(s)")),
+    ("a unit test that failed first and passed when the unit tests were repeated", "accepted",
+     accepted(result_state(unit=result_bundle(UNIT_ONE_FAILED), unit_repeat=result_bundle(UNIT_OK)), None,
+              "unit tests CueTests/sound()")),
+    ("a UI test that failed first and passed alone on the second attempt", "accepted",
+     accepted(result_state(ui=result_bundle(UI_ONE_FAILED),
+                           ui_repeat=result_bundle({"FormUITests/testType()": "Passed"})), None,
+              "UI tests FormUITests/testType()", "6 passed, 0 failed")),
+    ("a UI test that failed first and passed when every UI test was repeated", "accepted",
+     accepted(result_state(ui=result_bundle(UI_ONE_FAILED), ui_repeat=result_bundle(UI_OK)), None,
+              "UI tests FormUITests/testType()", "6 passed, 0 failed")),
+    ("a second bundle beside a first attempt that passed still carries the mark", "accepted",
+     accepted(result_state(ui_repeat=result_bundle(UI_OK)), None, "UI tests")),
+    ("a UI test that never ran on the first attempt and passed on the second", "accepted",
+     accepted(result_state(ui=result_bundle({"ListUITests/testOpen()": "Passed"}, "Failed"),
+                           ui_repeat=result_bundle({"ListUITests/testMove()": "Passed", "FormUITests/testType()": "Passed"})),
+              None, "UI tests no test named", "6 passed")),
+    ("a failed UI test and no second attempt", "refused", refused(result_state(ui=result_bundle(UI_ONE_FAILED)))),
+    ("a failed unit test and no second attempt", "refused", refused(result_state(unit=result_bundle(UNIT_ONE_FAILED)))),
+    ("a UI test that failed on both attempts", "refused", refused(result_state(
+        ui=result_bundle(UI_ONE_FAILED), ui_repeat=result_bundle({"FormUITests/testType()": "Failed"})))),
+    ("a unit test that failed on both attempts", "refused", refused(result_state(
+        unit=result_bundle(UNIT_ONE_FAILED), unit_repeat=result_bundle(UNIT_ONE_FAILED)))),
+    ("a second attempt whose run failed although every test it lists passed", "refused", refused(result_state(
+        ui=result_bundle(UI_ONE_FAILED), ui_repeat=result_bundle({"FormUITests/testType()": "Passed"}, "Failed")))),
+    ("repeated unit tests whose run failed although every test they list passed", "refused", refused(result_state(
+        unit=result_bundle(UNIT_ONE_FAILED), unit_repeat=result_bundle(UNIT_OK, "Failed")))),
+    ("a second attempt that ran another test than the one that failed", "refused", refused(result_state(
+        ui=result_bundle(UI_ONE_FAILED), ui_repeat=result_bundle({"ListUITests/testOpen()": "Passed"})))),
+    ("a second attempt that ran no test and still says Passed", "refused", refused(result_state(
+        ui=result_bundle(UI_ONE_FAILED), ui_repeat=result_bundle({})))),
+    ("a second attempt that skipped the test that failed", "refused", refused(result_state(
+        ui=result_bundle(UI_ONE_FAILED), ui_repeat=result_bundle({"FormUITests/testType()": "Skipped", "ListUITests/testOpen()": "Passed"})))),
+    ("repeated unit tests without the test that failed first", "refused", refused(result_state(
+        unit=result_bundle(UNIT_ONE_FAILED), unit_repeat=result_bundle({"SuiteTests/first()": "Passed"})))),
+    ("a first attempt that failed with no test named, and no second attempt", "refused",
+     refused(result_state(ui=result_bundle(UI_OK, "Failed")))),
+    ("no unit test bundle", "refused", refused(result_state(unit=None))),
+    ("no UI test bundle", "refused", refused(result_state(ui=None))),
+    ("a second UI bundle and no first", "refused", refused(result_state(ui=None, ui_repeat=result_bundle(UI_OK)))),
+    ("a unit bundle that cannot be read", "refused", refused(result_state(unit={"summary": None, "tests": None}))),
+    ("a UI bundle that cannot be read", "refused", refused(result_state(ui={"summary": None, "tests": None}))),
+    ("a second UI bundle that cannot be read", "refused", refused(result_state(
+        ui=result_bundle(UI_ONE_FAILED), ui_repeat={"summary": None, "tests": None}))),
+    ("a second UI bundle whose list of tests cannot be read", "refused", refused(result_state(
+        ui=result_bundle(UI_ONE_FAILED), ui_repeat={"summary": result_summary(1), "tests": None}))),
+    ("a first UI bundle whose list of tests cannot be read, beside a second", "refused", refused(result_state(
+        ui={"summary": result_summary(2, ("FormUITests/testType()",)), "tests": None},
+        ui_repeat=result_bundle({"FormUITests/testType()": "Passed"})))),
+    ("a summary that is not a dictionary", "refused", refused(result_state(ui={"summary": [], "tests": {}}))),
+    ("unit tests that passed none", "refused", refused(result_state(unit=result_bundle({})))),
+    ("UI tests that passed none", "refused", refused(result_state(ui=result_bundle({})))),
+    ("no screenshot", "refused", refused(result_state(screenshots=0))),
+    ("a result that is not Passed with no failure counted", "refused",
+     refused(result_state(unit=result_bundle(UNIT_OK, "unknown")))),
+    ("a test name that is not a plain identifier is never put on a command line", "refused",
+     lambda module: (lambda arguments, left_out: arguments == ["-skip-testing:RoundsmithUITests/ListUITests/testOpen"]
+                     and sorted(left_out) == ["ListUITests/-only-testing:Other()", "ListUITests/test$(touch x)()",
+                                              "ListUITests/testA; rm -rf b()", "Outer/Inner/testNested()"])(
+         *module.skip_arguments(SKIP_TESTS))),
+    ("nothing is skipped when no test is named as failed (only passed, skipped or expected failures), or the list cannot be read", "refused",
+     lambda module: module.skip_arguments(result_tests(UI_OK)) == ([], []) and module.skip_arguments(None) == ([], [])
+     and module.skip_arguments(result_tests({**UI_OK, "FormUITests/testType()": "Skipped"})) == ([], [])
+     and module.skip_arguments(result_tests({**UI_OK, "FormUITests/testType()": "Expected Failure"})) == ([], [])
+     and module.skip_arguments({"testNodes": "x"}) == ([], [])),
+    ("the tests that passed are skipped on the second attempt, the failed one is not", "accepted",
+     lambda module: module.skip_arguments(result_tests(UI_ONE_FAILED)) == (
+         ["-skip-testing:RoundsmithUITests/ListUITests/testOpen", "-skip-testing:RoundsmithUITests/ListUITests/testMove"], [])),
+    ("a repeated test's first pictures are left out of screenshots/, and each picture names its attempt", "refused",
+     lambda module: module.merge_manifests(MANIFEST_FIRST, MANIFEST_SECOND, {"FormUITests/testType()"}) == [
+         {"testIdentifier": "ListUITests/testOpen()", "attachments": [{"exportedFileName": "a.png", "attempt": 1}]},
+         {"testIdentifier": "FormUITests/testType()", "attachments": [{"exportedFileName": "c.png", "attempt": 2}]}]),
+]
+
+
+def run_result_cases() -> tuple[list[str], int, int]:
+    """(failures, cases refused, cases accepted). A script that is missing, cannot be loaded, or raises on
+    a case is a failure with its reason, never a traceback."""
+    try:
+        module = load_app_results()
+    except Exception as error:  # a missing file, a syntax error, anything its top level raises
+        return [f"{APP_RESULTS}: could not be loaded ({type(error).__name__}: {error})"], 0, 0
+    fails, counts = [], {"refused": 0, "accepted": 0}
+    for label, kind, check in RESULT_CASES:
+        try:
+            held = check(module)
+        except Exception as error:  # a case the script cannot even read is a failed case
+            fails.append(f"{APP_RESULTS}: case `{label}` raised {type(error).__name__}: {error}")
+            continue
+        if held:
+            counts[kind] += 1
+        else:
+            fails.append(f"{APP_RESULTS}: case `{label}` was NOT {kind}")
+    return fails, counts["refused"], counts["accepted"]
+
+
+# ---------------------------------------------------------------------------------------------------------
 # Swift tests
 # ---------------------------------------------------------------------------------------------------------
 
@@ -2089,12 +2326,15 @@ def main() -> int:
     rule_fails, self_fails, caught, allowed = run_rules(repo)
     for line in rule_fails:
         print("FAIL:", line)
+    case_fails, cases_refused, cases_accepted = run_result_cases()
+    self_fails += case_fails
     for line in self_fails:
         print("FAIL (self-test):", line)
     if rule_fails or self_fails:
         print(f"check.py: FAILED: {len(rule_fails)} rule failure(s), {len(self_fails)} self-test failure(s)")
         return 1
-    rules = f"{len(RULES)} repo rules passed, {caught} mutants caught, {allowed} allowed variants passed"
+    rules = (f"{len(RULES)} repo rules passed, {caught} mutants caught, {allowed} allowed variants passed, "
+             f"{cases_refused} app-result cases refused and {cases_accepted} accepted")
 
     state, passed = run_swift_tests()
     if state == "failed":

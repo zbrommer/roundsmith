@@ -2,8 +2,8 @@
 # pull_request (never the _target variant), so a PR's code runs with a read-only token.
 #   check:   tools/check.py on Linux (repo rules, their self-test, and the Core package's Swift tests).
 #   changes: decides whether the Mac job is needed (the change touches App/, Core/ or .github/workflows/).
-#   app:     on a Mac, builds the app for the Simulator and runs the unit and UI tests; uploads the screenshots
-#            and the result bundle as the artifact `app-test-results`.
+#   app:     on a Mac, builds the app for the Simulator and runs the unit tests, then the UI tests; uploads the
+#            screenshots, the summaries and the result bundles as the artifact `app-test-results`.
 # Detail: docs/ci-and-release.md.
 name: pr-check
 
@@ -76,8 +76,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
-    # Room for the slowest path: the build, a 10 minute wait for the Simulator, and the test step's 40.
-    timeout-minutes: 60
+    # The sum of the step limits below (build 20, Simulator 10, unit tests 20, UI tests 60, export 10), up
+    # to 6 minutes for the iPhone size table, and a few for the steps that have none. A run that passes
+    # takes about half an hour; one that repeated both kinds of test took 44 minutes.
+    timeout-minutes: 130
     env:
       XCODE: "27.2"
       XCODE_BUILD: "27B52"
@@ -124,7 +126,9 @@ jobs:
       - name: Start the simulator
         run: xcrun simctl boot "$DEV" || echo "::notice::simctl boot did not start the Simulator (already booted?); the wait step below boots it"
       # Simulator builds need no certificate: Xcode gives them a local ad-hoc signature, and no team is set.
+      # A build takes 7 to 8 minutes; one that hangs stops here and not at the job's limit.
       - name: Build for testing
+        timeout-minutes: 20
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project App/Roundsmith.xcodeproj -scheme Roundsmith \
@@ -133,73 +137,232 @@ jobs:
       - name: Wait for the simulator
         timeout-minutes: 10
         run: xcrun simctl bootstatus "$DEV" -b
-      # A failed test run is repeated once, after a restart of the Simulator, because a Simulator that
-      # does not answer fails tests that are fine. Both attempts run every test, so a test that is really
-      # broken fails twice and the step fails. A pass on the second attempt is not silent: this step and
-      # the count step each leave a warning, and the first attempt's result bundle and summary stay in
-      # the artifact (first-attempt.xcresult, first-attempt-summary.json).
-      # The limit covers two test runs at the slowest seen so far (14 minutes, with a Simulator that did not
-      # answer) and the restart between them, so a Simulator that hangs cannot hold the Mac for the whole job.
-      - name: Unit and UI tests
-        timeout-minutes: 40
+      # The unit tests (a few seconds of tests) run first and on their own, so a failure among them is known
+      # in two minutes and not after the UI tests. A failed run is repeated once, whole, after a restart of
+      # the Simulator, because a Simulator that does not answer fails tests that are fine. The second
+      # attempt writes its own result bundle (unit-repeat.xcresult); that folder is what marks the repeat,
+      # and tools/app_results.py names what failed first in the last line of the count step.
+      # The unit tests are Swift Testing tests, which xcodebuild's per-test time allowance does not stop.
+      # So each attempt is stopped after 8 minutes (one takes about 5.5, nearly all of it xcodebuild and
+      # the app starting) and a hung first attempt still leaves time for the repeat: 8 + a restart of
+      # about 3.5 + 6 fits the limit of 20.
+      - name: Unit tests
+        id: unit
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
-          run_tests() {
+          run_unit() {
             xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
               -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
-              -parallel-testing-enabled NO -resultBundlePath "$OUT/Roundsmith.xcresult"
+              -parallel-testing-enabled NO -only-testing:RoundsmithTests -resultBundlePath "$OUT/$1" &
+            local test_pid=$! status=0
+            ( waited=0
+              while kill -0 "$test_pid" 2>/dev/null; do
+                if [ "$waited" -ge 480 ]; then
+                  echo "::warning::the unit tests ($1) ran for 8 minutes; stopping them"
+                  kill -TERM "$test_pid" 2>/dev/null || true
+                  exit 0
+                fi
+                sleep 5
+                waited=$((waited + 5))
+              done ) &
+            local watchdog=$!
+            wait "$test_pid" || status=$?
+            wait "$watchdog" || true
+            return "$status"
           }
-          if run_tests; then exit 0; fi
-          echo "::warning::The app tests failed on the first attempt. Restarting the Simulator and running them once more; the first attempt is kept in the artifact."
-          echo "TESTS_RETRIED=1" >> "$GITHUB_ENV"
-          if [ -d "$OUT/Roundsmith.xcresult" ]; then
-            mv "$OUT/Roundsmith.xcresult" "$OUT/first-attempt.xcresult"
-            xcrun xcresulttool get test-results summary --path "$OUT/first-attempt.xcresult" > "$OUT/first-attempt-summary.json" \
-              || echo "::warning::could not write the first attempt's summary; its result bundle is still in the artifact"
-            mkdir -p "$OUT/first-attempt-screenshots"
-            xcrun xcresulttool export attachments --path "$OUT/first-attempt.xcresult" --output-path "$OUT/first-attempt-screenshots" \
-              || echo "::warning::could not export the first attempt's screenshots; its result bundle is still in the artifact"
-          fi
+          if run_unit unit.xcresult; then exit 0; fi
+          echo "::warning::The unit tests failed on the first attempt. Restarting the Simulator and running them once more; the first attempt stays in the artifact (unit.xcresult)."
           xcrun simctl shutdown "$DEV" || echo "the Simulator was not running"
           xcrun simctl bootstatus "$DEV" -b
-          run_tests
-      # Runs after failed tests too, so the artifact of a red run has the screenshots and the summary, which
-      # can be read without a Mac (the result bundle cannot).
-      - name: Export screenshots and summary
+          run_unit unit-repeat.xcresult
+      # The UI tests, also after failed unit tests (one Mac run then shows every failure), but not when the
+      # build failed and the unit test step never started. A test may take 8 minutes at most (the slowest
+      # takes 4), so one that hangs fails under its own name.
+      # A failed run is repeated once after a restart of the Simulator. On a pull request the second
+      # attempt runs every UI test except those that passed by name on the first: a test that failed, and
+      # a test that never ran, run again. On a push to main it runs every UI test, so a test that fails
+      # only after another one cannot pass by running alone. The names come from tools/app_results.py,
+      # which lets through only plain identifiers; they are read into an array and passed as arguments,
+      # never as a piece of a command. With no name to skip, the second attempt is the whole target.
+      # The limit: a full run takes 16 to 20 minutes, 28 with one test that hangs to its 8 minutes; the
+      # restart takes about 3, a slow one 6; a whole second run 20. 28 + 6 + 20 = 54.
+      - name: UI tests
+        id: ui
+        if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
+        timeout-minutes: 60
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          ARGS=(-only-testing:RoundsmithUITests)
+          run_ui() {
+            xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
+              -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
+              -parallel-testing-enabled NO -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 480 -maximum-test-execution-time-allowance 480 \
+              -resultBundlePath "$OUT/$1" "${ARGS[@]}"
+          }
+          if run_ui ui.xcresult; then exit 0; fi
+          echo "::warning::The UI tests failed on the first attempt. Restarting the Simulator for a second attempt; the first attempt stays in the artifact (ui.xcresult)."
+          SKIPPED=0
+          if [ "$EVENT" = pull_request ]; then
+            SKIPS="$RUNNER_TEMP/ui-skips.txt"
+            if ! python3 tools/app_results.py skips "$OUT/ui.xcresult" > "$SKIPS"; then
+              echo "::warning::could not read which UI tests passed; the second attempt runs all of them"
+              : > "$SKIPS"
+            fi
+            while IFS= read -r line; do
+              case "$line" in
+                -skip-testing:RoundsmithUITests/*) ARGS+=("$line"); SKIPPED=$((SKIPPED + 1)) ;;
+                "") ;;
+                *) echo "::warning::not a skip argument, left out: $line" ;;
+              esac
+            done < "$SKIPS"
+          fi
+          echo "Second attempt: every UI test except $SKIPPED that passed on the first (event: $EVENT)."
+          xcrun simctl shutdown "$DEV" || echo "the Simulator was not running"
+          xcrun simctl bootstatus "$DEV" -b
+          run_ui ui-repeat.xcresult
+      # Runs after failed tests too, so the artifact of a red run has the screenshots and the summaries,
+      # which can be read without a Mac (a result bundle cannot). A bundle a stopped run left incomplete is
+      # reported and skipped. This step writes; the count step below only judges.
+      - name: Export screenshots and summaries
         if: always()
-        run: |
-          set -euo pipefail
-          [ -d "$OUT/Roundsmith.xcresult" ] || { echo "no result bundle (the tests did not run); nothing to export"; exit 0; }
-          xcrun xcresulttool get test-results summary --path "$OUT/Roundsmith.xcresult" > "$OUT/summary.json"
-          mkdir -p "$OUT/screenshots"
-          xcrun xcresulttool export attachments --path "$OUT/Roundsmith.xcresult" --output-path "$OUT/screenshots"
-      # A pass is counted, not assumed: at least one unit test and one UI test passed, none failed, and the
-      # UI test's screenshot is in the artifact.
+        timeout-minutes: 10
+        run: python3 tools/app_results.py export "$OUT"
+      # A pass is counted, not assumed: at least one unit test and one UI test passed, none failed, a test
+      # that failed first passed by name on the second attempt, and a screenshot is in the artifact. The
+      # last line names every test that needed a second attempt. tools/check.py pins this step as written.
       - name: Count tests and screenshots
-        run: |
-          set -euo pipefail
-          SHOTS=$(find "$OUT/screenshots" -type f -name '*.png' | wc -l | tr -d ' ')
-          python3 - "$OUT/summary.json" "$SHOTS" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import json, os, sys
-          summary = json.load(open(sys.argv[1]))
-          shots = int(sys.argv[2])
-          counts = {key: summary[key] for key in ("passedTests", "failedTests", "skippedTests")}
-          line = "{passedTests} passed, {failedTests} failed, {skippedTests} skipped".format(**counts) + f", {shots} screenshot(s)"
-          if summary.get("result") != "Passed" or counts["failedTests"] != 0:
-              sys.exit(f"::error::app tests did not pass: {line} (result {summary.get('result')})")
-          if counts["passedTests"] < 2:
-              sys.exit(f"::error::expected at least one unit test and one UI test to pass: {line}")
-          if shots < 1:
-              sys.exit(f"::error::the UI test left no screenshot in the result bundle: {line}")
-          if os.environ.get("TESTS_RETRIED") == "1":
-              print("::warning::App tests passed only on the SECOND attempt; read first-attempt-summary.json in the artifact for what failed first")
-              line += ", on the second attempt"
-          print(f"App tests PASS: {line}")
-          PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        run: python3 tools/app_results.py count "$OUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: app-test-results
           path: app-test-results/
           if-no-files-found: warn
+      # For information only: which iPhones each iOS runtime on this image can simulate, with their screen
+      # sizes in points, smallest first. No test runs on any of them here. It runs last, once the Simulator
+      # is idle: while one was booting, listing the runtimes took more than a minute. Every call has its own
+      # time limit and the script ends with exit 0 whatever happens, so this step cannot fail the job. When
+      # the runtimes cannot be listed, it lists the iPhone types Xcode knows, without which runtime runs them.
+      - name: List the iPhone sizes the runtimes support
+        if: always()
+        run: |
+          python3 - <<'PY' || echo "::notice::the iPhone size table could not be printed"
+          import json, math, os, plistlib, subprocess, sys
+          lines = []
+
+          def simctl(*arguments):
+              done = subprocess.run(["xcrun", "simctl", "list", *arguments, "-j"], capture_output=True, text=True, timeout=120)
+              return json.loads(done.stdout)
+
+          # The screen size is looked for in every property list of the device type's bundle: a width and a
+          # height in one dictionary, under a key that names a screen or a display, with a scale beside them.
+          # Physical and cut-out measures (dpi, mm, corner, housing...) are not sizes. When none is found, the
+          # first such bundle's lists and keys are printed once below the tables. One device type that cannot
+          # be read gives one row that says so, never a lost table.
+          unfound = []
+          NOT_A_SIZE = ("dpi", "mm", "inch", "physical", "corner", "notch", "inset", "housing", "radius", "sensor", "cutout", "safe")
+
+          def numbers(node, candidates, inside=False):
+              if isinstance(node, dict):
+                  here = {}
+                  for key, value in node.items():
+                      name = str(key).lower()
+                      named = inside or "screen" in name or "display" in name
+                      if isinstance(value, (int, float)) and not isinstance(value, bool):
+                          if named and not any(word in name for word in NOT_A_SIZE) and math.isfinite(value) and value > 0:
+                              for part in ("width", "height", "scale"):
+                                  if part in name and part not in here:
+                                      here[part] = float(value)
+                      else:
+                          numbers(value, candidates, named)
+                  if "width" in here and "height" in here:
+                      candidates.append(here)
+              elif isinstance(node, list):
+                  for value in node:
+                      numbers(value, candidates, inside)
+
+          def size_of(kind):
+              try:
+                  bundle = str(kind.get("bundlePath") or "")
+                  every = []
+                  for folder, _, files in os.walk(bundle):
+                      every += [os.path.join(folder, name) for name in sorted(files)]
+                  lists = [path for path in every if path.endswith(".plist")]
+                  for path in sorted(lists, key=lambda path: (not path.endswith("profile.plist"), path)):
+                      candidates = []
+                      try:
+                          with open(path, "rb") as handle:
+                              numbers(plistlib.load(handle), candidates)
+                      except Exception:
+                          continue
+                      for found in candidates:
+                          width, height, scale = found["width"], found["height"], found.get("scale")
+                          where = os.path.basename(path)
+                          if scale is None and width > 500:
+                              return 10 ** 6, 10 ** 6, f"{width:g} x {height:g} pixels, scale not found ({where})"
+                          if scale and scale > 1 and width > 500:
+                              width, height = width / scale, height / scale
+                          width, height = round(width), round(height)
+                          return width, height, f"{width} x {height} pt (@{(scale or 1):g}x, {where})"
+                  if not unfound:
+                      shown = []
+                      for path in lists[:6]:
+                          try:
+                              with open(path, "rb") as handle:
+                                  value = plistlib.load(handle)
+                              keys = sorted(map(str, value))[:25] if isinstance(value, dict) else type(value).__name__
+                          except Exception as error:
+                              keys = type(error).__name__
+                          shown.append(f"{os.path.relpath(path, bundle)}: {keys}")
+                      unfound.append(f"no screen size in {kind.get('name', '?')} ({bundle}); its property lists: " + ("; ".join(shown) or "none")
+                                     + "; its files: " + ", ".join(os.path.relpath(path, bundle) for path in every[:20]))
+                  return 10 ** 6, 10 ** 6, "size not found"
+              except Exception as error:
+                  return 10 ** 6, 10 ** 6, f"size not found ({type(error).__name__})"
+
+          def table(title, kinds, existing, runtime_id):
+              rows = []
+              for kind in kinds:
+                  if kind.get("productFamily") != "iPhone":
+                      continue
+                  width, height, size = size_of(kind)
+                  has = "yes" if (runtime_id, kind.get("identifier")) in existing else ("?" if runtime_id is None else "no")
+                  rows.append((width, height, kind.get("name", "?"), size, has, kind.get("identifier", "?")))
+              lines.extend(["", f"{title}: {len(rows)} iPhone type(s)",
+                            "| iPhone | Screen | Simulator already on the image | Device type |", "|---|---|---|---|"])
+              lines.extend(f"| {name} | {size} | {has} | {identifier} |" for _, _, name, size, has, identifier in sorted(rows))
+
+          try:
+              existing = set()
+              try:
+                  existing = {(runtime, d.get("deviceTypeIdentifier")) for runtime, group in simctl("devices", "available").get("devices", {}).items() for d in group}
+              except Exception as error:
+                  lines.append(f"the simulators on the image could not be listed: {type(error).__name__}: {error}")
+              try:
+                  runtimes = simctl("runtimes").get("runtimes", [])
+              except Exception as error:
+                  lines.append(f"the runtimes could not be listed ({type(error).__name__}: {error}); every iPhone type Xcode knows follows, without which runtime runs it")
+                  table("iPhone types Xcode knows", simctl("devicetypes").get("devicetypes", []), existing, None)
+              else:
+                  for runtime in runtimes:
+                      if runtime.get("platform", "iOS") == "iOS" and runtime.get("isAvailable", True):
+                          table(f"{runtime.get('name', '?')} ({runtime.get('identifier', '?')})",
+                                runtime.get("supportedDeviceTypes", []), existing, runtime.get("identifier"))
+          except Exception as error:
+              lines.append(f"the iPhone size table could not be completed: {type(error).__name__}: {error}")
+          lines.extend([""] + unfound)
+          text = "\n".join(lines) + "\n"
+          print(text)
+          try:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+                  handle.write("iPhone types the iOS runtimes on this image support (information only)\n" + text)
+          except Exception as error:
+              print(f"no step summary: {error}")
+          sys.exit(0)
+          PY
