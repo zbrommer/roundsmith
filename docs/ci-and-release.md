@@ -80,7 +80,7 @@ No secrets, read-only token, plain `pull_request`.
 |---|---|---|
 | `check` | `ubuntu-24.04` | `python3 tools/check.py` with `CHECK_REQUIRE_SWIFT=1`. The image ships a Swift 6 toolchain with Swift Testing, so nothing is installed. |
 | `changes` | `ubuntu-24.04` | Lists the changed files. Output `app` is true when one is under `App/`, `Core/` or `.github/workflows/`, and also when the range cannot be read. |
-| `app` | `xcode-27` (Mac) | Only when `changes` says so. Selects the pinned Xcode, picks the newest plain iPhone simulator and starts it, prints the iPhone sizes the runtimes support, `xcodebuild build-for-testing`, waits until the Simulator has booted, then `test-without-building` twice: the unit tests, then the UI tests (a failed run of either is repeated once, see below). Then it exports the screenshots and summaries and counts: at least one unit test and one UI test passed, none failed, at least one screenshot. |
+| `app` | `xcode-27` (Mac) | Only when `changes` says so. Selects the pinned Xcode, picks the newest plain iPhone simulator and starts it, `xcodebuild build-for-testing`, waits until the Simulator has booted, then `test-without-building` twice: the unit tests, then the UI tests (a failed run of either is repeated once, see below). Then it exports the screenshots and summaries and counts: at least one unit test and one UI test passed, none failed, at least one screenshot. Last, it uploads the artifact and prints the iPhone sizes the runtimes support. |
 
 The `app` job shows as skipped on a PR that does not touch those paths; that is a pass.
 
@@ -120,7 +120,7 @@ The unit tests and the UI tests are two steps, because one attempt at everything
   - on a push to main, the second attempt runs every UI test. A test that fails only when it runs after another would pass alone every time; on main it gets no such chance.
 - A UI test may take 8 minutes (`-default-test-execution-time-allowance 480`; the slowest takes about 4), so a test that hangs fails under its own name.
 
-Limits: build 20 minutes, Simulator wait 10, unit tests 15, UI tests 60, export 5, the job 115 (their sum and a few minutes for the steps without one). The UI limit holds a first attempt with one test hung to its 8 minutes (about 28), a slow restart (6) and a whole second attempt (20). A unit test may take 2 minutes (`-default-test-execution-time-allowance 120`), so a first unit attempt that stops answering ends in time for its repeat. A run that passes takes about half an hour.
+Limits: build 20 minutes, Simulator wait 10, unit tests 15, UI tests 60, export 5, the job 120 (their sum, up to 6 minutes for the iPhone size table, and a few for the steps without one). The UI limit holds a first attempt with one test hung to its 8 minutes (about 28), a slow restart (6) and a whole second attempt (20). A unit test may take 2 minutes (`-default-test-execution-time-allowance 120`), so a first unit attempt that stops answering ends in time for its repeat. A run that passes takes about half an hour.
 
 ### The verdict of the Mac job
 
@@ -141,7 +141,7 @@ Whether a repeat happened is read from the bundles (a `-repeat` bundle, or a fir
 
 ### The iPhone sizes on the image
 
-The step `List the iPhone sizes the runtimes support` prints, for every iOS runtime on the runner, each iPhone type it can simulate with its screen size in points, smallest first, and whether a simulator of that type is already made. It is information for choosing a small phone to test on; no test runs on any of them, and the step cannot fail the job.
+The step `List the iPhone sizes the runtimes support` prints, for every iOS runtime on the runner, each iPhone type it can simulate with its screen size in points, smallest first, and whether a simulator of that type is already made. It is information for choosing a small phone to test on; no test runs on any of them, and the step cannot fail the job. It runs last, after failed tests too, because while the Simulator was booting `simctl list runtimes` took more than a minute; when the runtimes still cannot be listed it prints every iPhone type Xcode knows, without the runtime column.
 
 ### When the Mac job never starts
 

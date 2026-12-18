@@ -76,9 +76,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
-    # The sum of the step limits below (build 20, Simulator 10, unit tests 15, UI tests 60, export 5) and a
-    # few minutes for the steps that have none. A run that passes takes about half an hour.
-    timeout-minutes: 115
+    # The sum of the step limits below (build 20, Simulator 10, unit tests 15, UI tests 60, export 5), up to
+    # 6 minutes for the iPhone size table, and a few for the steps that have none. A run that passes takes
+    # about half an hour.
+    timeout-minutes: 120
     env:
       XCODE: "27.2"
       XCODE_BUILD: "27B52"
@@ -124,58 +125,6 @@ jobs:
       # to come up inside the test step, and the UI test then failed to launch the app.
       - name: Start the simulator
         run: xcrun simctl boot "$DEV" || echo "::notice::simctl boot did not start the Simulator (already booted?); the wait step below boots it"
-      # For information only: which iPhones each iOS runtime on this image can simulate, with their screen
-      # sizes in points, smallest first. No test runs on any of them here. The script ends with exit 0
-      # whatever happens, so this step cannot fail the job.
-      - name: List the iPhone sizes the runtimes support
-        run: |
-          python3 - <<'PY' || echo "::notice::the iPhone size table could not be printed"
-          import json, os, plistlib, subprocess, sys
-          lines = []
-          try:
-              listed = subprocess.run(["xcrun", "simctl", "list", "runtimes", "-j"], capture_output=True, text=True, timeout=60)
-              runtimes = json.loads(listed.stdout).get("runtimes", [])
-              made = subprocess.run(["xcrun", "simctl", "list", "devices", "available", "-j"], capture_output=True, text=True, timeout=60)
-              existing = {(runtime, d.get("deviceTypeIdentifier")) for runtime, group in json.loads(made.stdout).get("devices", {}).items() for d in group}
-              for runtime in runtimes:
-                  if runtime.get("platform", "iOS") != "iOS" or not runtime.get("isAvailable", True):
-                      continue
-                  rows = []
-                  for kind in runtime.get("supportedDeviceTypes", []):
-                      if kind.get("productFamily") != "iPhone":
-                          continue
-                      size, width, height = "size not found", 10 ** 6, 10 ** 6
-                      try:
-                          with open(os.path.join(kind.get("bundlePath", ""), "Contents", "Resources", "profile.plist"), "rb") as handle:
-                              profile = plistlib.load(handle)
-                          scale = float(profile.get("mainScreenScale") or 0)
-                          if scale > 0:
-                              width = round(float(profile["mainScreenWidth"]) / scale)
-                              height = round(float(profile["mainScreenHeight"]) / scale)
-                              size = f"{width} x {height} pt (@{scale:g}x)"
-                          else:
-                              size = "size not found; screen keys: " + ", ".join(sorted(k for k in profile if "creen" in k))
-                      except Exception as error:
-                          size = f"size not found ({type(error).__name__})"
-                      has = "yes" if (runtime.get("identifier"), kind.get("identifier")) in existing else "no"
-                      rows.append((width, height, kind.get("name", "?"), size, has, kind.get("identifier", "?")))
-                  lines.append("")
-                  lines.append(f"{runtime.get('name', '?')} ({runtime.get('identifier', '?')}): {len(rows)} iPhone type(s)")
-                  lines.append("| iPhone | Screen | Simulator already on the image | Device type |")
-                  lines.append("|---|---|---|---|")
-                  for width, height, name, size, has, identifier in sorted(rows):
-                      lines.append(f"| {name} | {size} | {has} | {identifier} |")
-          except Exception as error:
-              lines.append(f"the iPhone size table could not be completed: {type(error).__name__}: {error}")
-          text = "\n".join(lines) + "\n"
-          print(text)
-          try:
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
-                  handle.write("iPhone types the iOS runtimes on this image support (information only)\n" + text)
-          except Exception as error:
-              print(f"no step summary: {error}")
-          sys.exit(0)
-          PY
       # Simulator builds need no certificate: Xcode gives them a local ad-hoc signature, and no team is set.
       # A build takes 7 to 8 minutes; one that hangs stops here and not at the job's limit.
       - name: Build for testing
@@ -280,3 +229,71 @@ jobs:
           name: app-test-results
           path: app-test-results/
           if-no-files-found: warn
+      # For information only: which iPhones each iOS runtime on this image can simulate, with their screen
+      # sizes in points, smallest first. No test runs on any of them here. It runs last, once the Simulator
+      # is idle: while one was booting, listing the runtimes took more than a minute. Every call has its own
+      # time limit and the script ends with exit 0 whatever happens, so this step cannot fail the job. When
+      # the runtimes cannot be listed, it lists the iPhone types Xcode knows, without which runtime runs them.
+      - name: List the iPhone sizes the runtimes support
+        if: always()
+        run: |
+          python3 - <<'PY' || echo "::notice::the iPhone size table could not be printed"
+          import json, os, plistlib, subprocess, sys
+          lines = []
+
+          def simctl(*arguments):
+              done = subprocess.run(["xcrun", "simctl", "list", *arguments, "-j"], capture_output=True, text=True, timeout=120)
+              return json.loads(done.stdout)
+
+          def size_of(kind):
+              try:
+                  with open(os.path.join(kind.get("bundlePath", ""), "Contents", "Resources", "profile.plist"), "rb") as handle:
+                      profile = plistlib.load(handle)
+                  scale = float(profile.get("mainScreenScale") or 0)
+                  if scale > 0:
+                      width = round(float(profile["mainScreenWidth"]) / scale)
+                      height = round(float(profile["mainScreenHeight"]) / scale)
+                      return width, height, f"{width} x {height} pt (@{scale:g}x)"
+                  return 10 ** 6, 10 ** 6, "size not found; screen keys: " + ", ".join(sorted(k for k in profile if "creen" in k))
+              except Exception as error:
+                  return 10 ** 6, 10 ** 6, f"size not found ({type(error).__name__})"
+
+          def table(title, kinds, existing, runtime_id):
+              rows = []
+              for kind in kinds:
+                  if kind.get("productFamily") != "iPhone":
+                      continue
+                  width, height, size = size_of(kind)
+                  has = "yes" if (runtime_id, kind.get("identifier")) in existing else ("?" if runtime_id is None else "no")
+                  rows.append((width, height, kind.get("name", "?"), size, has, kind.get("identifier", "?")))
+              lines.extend(["", f"{title}: {len(rows)} iPhone type(s)",
+                            "| iPhone | Screen | Simulator already on the image | Device type |", "|---|---|---|---|"])
+              lines.extend(f"| {name} | {size} | {has} | {identifier} |" for _, _, name, size, has, identifier in sorted(rows))
+
+          try:
+              existing = set()
+              try:
+                  existing = {(runtime, d.get("deviceTypeIdentifier")) for runtime, group in simctl("devices", "available").get("devices", {}).items() for d in group}
+              except Exception as error:
+                  lines.append(f"the simulators on the image could not be listed: {type(error).__name__}: {error}")
+              try:
+                  runtimes = simctl("runtimes").get("runtimes", [])
+              except Exception as error:
+                  lines.append(f"the runtimes could not be listed ({type(error).__name__}: {error}); every iPhone type Xcode knows follows, without which runtime runs it")
+                  table("iPhone types Xcode knows", simctl("devicetypes").get("devicetypes", []), existing, None)
+              else:
+                  for runtime in runtimes:
+                      if runtime.get("platform", "iOS") == "iOS" and runtime.get("isAvailable", True):
+                          table(f"{runtime.get('name', '?')} ({runtime.get('identifier', '?')})",
+                                runtime.get("supportedDeviceTypes", []), existing, runtime.get("identifier"))
+          except Exception as error:
+              lines.append(f"the iPhone size table could not be completed: {type(error).__name__}: {error}")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          try:
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+                  handle.write("iPhone types the iOS runtimes on this image support (information only)\n" + text)
+          except Exception as error:
+              print(f"no step summary: {error}")
+          sys.exit(0)
+          PY
