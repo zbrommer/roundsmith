@@ -253,66 +253,78 @@ jobs:
         if: always()
         run: |
           python3 - <<'PY' || echo "::notice::the iPhone size table could not be printed"
-          import json, os, plistlib, subprocess, sys
+          import json, math, os, plistlib, subprocess, sys
           lines = []
 
           def simctl(*arguments):
               done = subprocess.run(["xcrun", "simctl", "list", *arguments, "-j"], capture_output=True, text=True, timeout=120)
               return json.loads(done.stdout)
 
-          # The screen size is looked for in every property list of the device type's bundle: a number
-          # named width, height or scale under a key that names a screen or a display. When none is found,
-          # the first such bundle's lists and keys are printed once below the tables.
+          # The screen size is looked for in every property list of the device type's bundle: a width and a
+          # height in one dictionary, under a key that names a screen or a display, with a scale beside them.
+          # Physical and cut-out measures (dpi, mm, corner, housing...) are not sizes. When none is found, the
+          # first such bundle's lists and keys are printed once below the tables. One device type that cannot
+          # be read gives one row that says so, never a lost table.
           unfound = []
+          NOT_A_SIZE = ("dpi", "mm", "inch", "physical", "corner", "notch", "inset", "housing", "radius", "sensor", "cutout", "safe")
 
-          def numbers(node, found, inside=False):
+          def numbers(node, candidates, inside=False):
               if isinstance(node, dict):
+                  here = {}
                   for key, value in node.items():
                       name = str(key).lower()
-                      here = inside or "screen" in name or "display" in name
+                      named = inside or "screen" in name or "display" in name
                       if isinstance(value, (int, float)) and not isinstance(value, bool):
-                          for part in ("width", "height", "scale"):
-                              if here and part in name and "dpi" not in name and part not in found:
-                                  found[part] = float(value)
+                          if named and not any(word in name for word in NOT_A_SIZE) and math.isfinite(value) and value > 0:
+                              for part in ("width", "height", "scale"):
+                                  if part in name and part not in here:
+                                      here[part] = float(value)
                       else:
-                          numbers(value, found, here)
+                          numbers(value, candidates, named)
+                  if "width" in here and "height" in here:
+                      candidates.append(here)
               elif isinstance(node, list):
                   for value in node:
-                      numbers(value, found, inside)
+                      numbers(value, candidates, inside)
 
           def size_of(kind):
-              bundle = kind.get("bundlePath", "")
-              every = []
-              for folder, _, files in os.walk(bundle):
-                  every += [os.path.join(folder, name) for name in sorted(files)]
-              lists = [path for path in every if path.endswith(".plist")]
-              for path in sorted(lists, key=lambda path: (not path.endswith("profile.plist"), path)):
-                  found = {}
-                  try:
-                      with open(path, "rb") as handle:
-                          numbers(plistlib.load(handle), found)
-                  except Exception:
-                      continue
-                  if "width" in found and "height" in found:
-                      scale = found.get("scale") or 1.0
-                      width, height = found["width"], found["height"]
-                      if scale > 1 and width > 500:
-                          width, height = width / scale, height / scale
-                      width, height = round(width), round(height)
-                      return width, height, f"{width} x {height} pt (@{scale:g}x, {os.path.basename(path)})"
-              if not unfound:
-                  shown = []
-                  for path in lists[:6]:
+              try:
+                  bundle = str(kind.get("bundlePath") or "")
+                  every = []
+                  for folder, _, files in os.walk(bundle):
+                      every += [os.path.join(folder, name) for name in sorted(files)]
+                  lists = [path for path in every if path.endswith(".plist")]
+                  for path in sorted(lists, key=lambda path: (not path.endswith("profile.plist"), path)):
+                      candidates = []
                       try:
                           with open(path, "rb") as handle:
-                              value = plistlib.load(handle)
-                          keys = sorted(map(str, value))[:25] if isinstance(value, dict) else type(value).__name__
-                      except Exception as error:
-                          keys = type(error).__name__
-                      shown.append(f"{os.path.relpath(path, bundle)}: {keys}")
-                  unfound.append(f"no screen size in {kind.get('name', '?')} ({bundle}); its property lists: " + ("; ".join(shown) or "none")
-                                 + "; its files: " + ", ".join(os.path.relpath(path, bundle) for path in every[:20]))
-              return 10 ** 6, 10 ** 6, "size not found"
+                              numbers(plistlib.load(handle), candidates)
+                      except Exception:
+                          continue
+                      for found in candidates:
+                          width, height, scale = found["width"], found["height"], found.get("scale")
+                          where = os.path.basename(path)
+                          if scale is None and width > 500:
+                              return 10 ** 6, 10 ** 6, f"{width:g} x {height:g} pixels, scale not found ({where})"
+                          if scale and scale > 1 and width > 500:
+                              width, height = width / scale, height / scale
+                          width, height = round(width), round(height)
+                          return width, height, f"{width} x {height} pt (@{(scale or 1):g}x, {where})"
+                  if not unfound:
+                      shown = []
+                      for path in lists[:6]:
+                          try:
+                              with open(path, "rb") as handle:
+                                  value = plistlib.load(handle)
+                              keys = sorted(map(str, value))[:25] if isinstance(value, dict) else type(value).__name__
+                          except Exception as error:
+                              keys = type(error).__name__
+                          shown.append(f"{os.path.relpath(path, bundle)}: {keys}")
+                      unfound.append(f"no screen size in {kind.get('name', '?')} ({bundle}); its property lists: " + ("; ".join(shown) or "none")
+                                     + "; its files: " + ", ".join(os.path.relpath(path, bundle) for path in every[:20]))
+                  return 10 ** 6, 10 ** 6, "size not found"
+              except Exception as error:
+                  return 10 ** 6, 10 ** 6, f"size not found ({type(error).__name__})"
 
           def table(title, kinds, existing, runtime_id):
               rows = []
