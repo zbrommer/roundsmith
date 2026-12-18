@@ -118,7 +118,7 @@ The unit tests and the UI tests are two steps, because one attempt at everything
   - on a push to main, the second attempt runs every UI test. A test that fails only when it runs after another would pass alone every time; on main it gets no such chance.
 - A UI test may take 8 minutes (`-default-test-execution-time-allowance 480`; the slowest takes about 4), so a test that hangs fails under its own name.
 
-Limits: build 20 minutes, Simulator wait 10, unit tests 10, UI tests 50, export 5, the job 100 (their sum and a few minutes for the steps without one). A run that passes takes about half an hour.
+Limits: build 20 minutes, Simulator wait 10, unit tests 15, UI tests 60, export 5, the job 115 (their sum and a few minutes for the steps without one). The UI limit holds a first attempt with one test hung to its 8 minutes (about 28), a slow restart (6) and a whole second attempt (20). A unit test may take 2 minutes (`-default-test-execution-time-allowance 120`), so a first unit attempt that stops answering ends in time for its repeat. A run that passes takes about half an hour.
 
 ### The verdict of the Mac job
 
@@ -168,7 +168,7 @@ Manual only: `gh workflow run ios.yml -f version=1.0.0`. The `ios-release` skill
 
 It is the only workflow that reads secrets: `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY`. Each reaches a script only through that step's `env:`. The version input is checked against `^[0-9]+(\.[0-9]+){1,2}$` before use.
 
-The first step refuses any ref but `main`, so a release is built from reviewed code as long as the workflow file itself is main's. That step is the only guard today. It sits in the file itself, so it does not hold against a branch that edits the file. No GitHub environment exists. A lock that a branch cannot edit away (an environment limited to `main` that holds the four values, which also needs a change to `tools/check.py`, whose rule refuses an `environment:` key) is an open decision for the owner.
+The first step refuses any ref but `main`, so a release is built from reviewed code as long as the workflow file itself is main's. It sits in the file itself, so it does not hold against a branch that edits the file. A GitHub environment `release`, deployable from `main` only, exists, but `ios.yml` does not use it yet and the four values are still repository secrets. Until `ios.yml` names the environment and the four values move into it (a later change to `ios.yml` and to `tools/check.py`, whose rule refuses an `environment:` key today), the guard step in the file is the only guard.
 
 It runs in the concurrency group `ios-mac` with `cancel-in-progress: false`. GitHub keeps one pending run per group, so start release builds one at a time: a third run started while one is building and one is waiting cancels the waiting one.
 

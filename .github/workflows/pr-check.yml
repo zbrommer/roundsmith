@@ -76,9 +76,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
-    # The sum of the step limits below (build 20, Simulator 10, unit tests 10, UI tests 50, export 5) and a
+    # The sum of the step limits below (build 20, Simulator 10, unit tests 15, UI tests 60, export 5) and a
     # few minutes for the steps that have none. A run that passes takes about half an hour.
-    timeout-minutes: 100
+    timeout-minutes: 115
     env:
       XCODE: "27.2"
       XCODE_BUILD: "27B52"
@@ -193,16 +193,20 @@ jobs:
       # the Simulator, because a Simulator that does not answer fails tests that are fine. The second
       # attempt writes its own result bundle (unit-repeat.xcresult); that folder is what marks the repeat,
       # and tools/app_results.py names what failed first in the last line of the count step.
+      # A test may take 2 minutes at most (all of them take a few seconds), so a Simulator that stops
+      # answering ends the first attempt in time for the repeat. The limit: two attempts and a slow restart.
       - name: Unit tests
         id: unit
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
           run_unit() {
             xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
               -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
-              -parallel-testing-enabled NO -only-testing:RoundsmithTests -resultBundlePath "$OUT/$1"
+              -parallel-testing-enabled NO -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 120 \
+              -only-testing:RoundsmithTests -resultBundlePath "$OUT/$1"
           }
           if run_unit unit.xcresult; then exit 0; fi
           echo "::warning::The unit tests failed on the first attempt. Restarting the Simulator and running them once more; the first attempt stays in the artifact (unit.xcresult)."
@@ -218,11 +222,12 @@ jobs:
       # only after another one cannot pass by running alone. The names come from tools/app_results.py,
       # which lets through only plain identifiers; they are read into an array and passed as arguments,
       # never as a piece of a command. With no name to skip, the second attempt is the whole target.
-      # The limit: a full run takes 16 to 20 minutes, the restart about 3, and a whole second run fits.
+      # The limit: a full run takes 16 to 20 minutes, 28 with one test that hangs to its 8 minutes; the
+      # restart takes about 3, a slow one 6; a whole second run 20. 28 + 6 + 20 = 54.
       - name: UI tests
         id: ui
         if: ${{ !cancelled() && steps.unit.outcome != 'skipped' }}
-        timeout-minutes: 50
+        timeout-minutes: 60
         env:
           EVENT: ${{ github.event_name }}
         run: |
