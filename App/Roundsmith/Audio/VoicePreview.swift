@@ -20,8 +20,9 @@ final class VoicePreview: VoicePreviewing {
 
     private let synthesizer: AVSpeechSynthesizer
 
-    init() {
-        synthesizer = AVSpeechSynthesizer()
+    /// The app passes nothing. A test passes a synthesizer it watches; it is told the same.
+    init(synthesizer: AVSpeechSynthesizer = AVSpeechSynthesizer()) {
+        self.synthesizer = synthesizer
         synthesizer.usesApplicationAudioSession = false
     }
 
@@ -32,9 +33,10 @@ final class VoicePreview: VoicePreviewing {
         synthesizer.speak(utterance)
     }
 
+    /// Stops whatever is spoken or queued. Always asked, not only while `isSpeaking`: that flag is still
+    /// false just after `speak`, so a quick second Play would queue the sample twice, and a Done right after
+    /// Play would leave it speaking with Settings closed. Stopping when nothing is queued does nothing.
     func stop() {
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
+        synthesizer.stopSpeaking(at: .immediate)
     }
 }

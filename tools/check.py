@@ -1662,7 +1662,7 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a second synthesizer in the sample file that is not told", append(
             VOICE_PREVIEW, "\nlet second = AVSpeechSynthesizer()\n")),
         ("the sample's synthesizer made with .init()", sub(
-            VOICE_PREVIEW, r"synthesizer = AVSpeechSynthesizer\(\)", "synthesizer = .init()")),
+            VOICE_PREVIEW, r"= AVSpeechSynthesizer\(\)\)", "= .init())")),
         ("the app's session switched on for a synthesizer elsewhere", append(
             AUDIO_FOLDER + "SpeechRenderer.swift", "\nfunc own(_ s: AVSpeechSynthesizer) { s.usesApplicationAudioSession = true }\n")),
         ("the session in a view", add("App/Roundsmith/Mutant.swift", "import AVFoundation\nlet s = AVAudioSession.sharedInstance()\n")),

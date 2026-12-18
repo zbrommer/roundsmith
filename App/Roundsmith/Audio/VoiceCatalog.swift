@@ -42,8 +42,9 @@ nonisolated struct VoiceInfo: Sendable, Equatable {
 protocol VoiceListing: AnyObject {
     /// The voices to choose from, by language, English first.
     func sections() -> [VoiceSection]
-    /// True when a voice with this identifier is on the phone, whether the list shows it or not.
-    func isOnPhone(_ identifier: String) -> Bool
+    /// The voice with this identifier when it is on the phone, whether the list shows it or not; nil when
+    /// the phone does not have it.
+    func option(for identifier: String) -> VoiceOption?
 }
 
 /// The voice a run or a sample speaks with.
@@ -101,8 +102,10 @@ final class VoiceCatalog: VoiceListing {
         )
     }
 
-    func isOnPhone(_ identifier: String) -> Bool {
-        AVSpeechSynthesisVoice(identifier: identifier) != nil
+    func option(for identifier: String) -> VoiceOption? {
+        guard let voice = AVSpeechSynthesisVoice(identifier: identifier) else { return nil }
+        let region = Locale.current.localizedString(forIdentifier: voice.language) ?? voice.language
+        return VoiceOption(id: identifier, name: voice.name, detail: Self.detail(region: region, quality: Self.quality(of: voice)))
     }
 
     private static func quality(of voice: AVSpeechSynthesisVoice) -> VoiceInfo.Quality {
@@ -148,16 +151,19 @@ final class VoiceCatalog: VoiceListing {
                 }
             guard !offered.isEmpty else { continue }
             let options = offered.map { voice in
-                var detail = regionName(voice.language)
-                switch voice.quality {
-                case .premium: detail += " · Premium"
-                case .enhanced: detail += " · Enhanced"
-                case .standard: break
-                }
-                return VoiceOption(id: voice.id, name: voice.name, detail: detail)
+                VoiceOption(id: voice.id, name: voice.name, detail: detail(region: regionName(voice.language), quality: voice.quality))
             }
             sections.append(VoiceSection(id: code, title: languageName(code), voices: options))
         }
         return sections
+    }
+
+    /// "English (United Kingdom)", with " · Enhanced" or " · Premium" for a better-quality voice.
+    nonisolated static func detail(region: String, quality: VoiceInfo.Quality) -> String {
+        switch quality {
+        case .premium: "\(region) · Premium"
+        case .enhanced: "\(region) · Enhanced"
+        case .standard: region
+        }
     }
 }
