@@ -33,6 +33,15 @@ IOS = WORKFLOW_DIR + "ios.yml"
 PBXPROJ = "App/Roundsmith.xcodeproj/project.pbxproj"
 SCHEME = "App/Roundsmith.xcodeproj/xcshareddata/xcschemes/Roundsmith.xcscheme"
 PRIVACY = "App/Roundsmith/PrivacyInfo.xcprivacy"
+# The privacy manifest's one required-reason entry: the settings, in the app's own preferences (CA92.1,
+# "information only accessible to the app itself"). Exactly this, nothing more.
+PRIVACY_ACCESSED_API_TYPES = [{
+    "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+    "NSPrivacyAccessedAPITypeReasons": ["CA92.1"],
+}]
+# The one file that keeps the settings in UserDefaults, and its test.
+SETTINGS_STORE = "App/Roundsmith/Settings/SettingsStore.swift"
+SETTINGS_STORE_TEST = "App/RoundsmithTests/SettingsStoreTests.swift"
 
 # The signing secrets, and the one workflow that may read them.
 SIGNING_SECRETS = {"APPLE_TEAM_ID", "ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_KEY"}
@@ -118,16 +127,25 @@ STORE_FILE_SYMBOLS = (
     r"\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b",
     r"\b(?:Darwin|Foundation|Glibc)\s*\.\s*(?:remove|rename|unlink|open|openat|fopen|freopen|truncate|ftruncate)\b",
 )
-# APIs on Apple's required-reason list. The privacy manifest declares none, so the app's code names none.
-# A tripwire, not a proof: it knows these spellings only.
+# APIs on Apple's required-reason list. The privacy manifest declares UserDefaults only, so the app's code
+# names none of these anywhere (`AppStorage` and `CFPreferences…` are UserDefaults by other doors). A
+# tripwire, not a proof: it knows these spellings only.
 REQUIRED_REASON_SYMBOLS = (
-    r"\bNSUserDefaults\b", r"\bUserDefaults\b", r"\bAppStorage\b",
+    r"\bNSUserDefaults\b", r"\bAppStorage\b", r"\bCFPreferences\w*",
     r"\bsystemUptime\b", r"\bmach_absolute_time\b",
     r"\bcreationDate\b", r"\bmodificationDate\b", r"\bcreationDateKey\b", r"\bcontentModificationDateKey\b",
     r"\bfstat\b", r"\bgetattrlist\w*", r"\bstatfs\b", r"\bstatvfs\b", r"\bfstatfs\b", r"\bfstatvfs\b",
     r"\bsystemFreeSize\b", r"\bsystemSize\b", r"\bvolumeAvailableCapacity\w*", r"\bvolumeTotalCapacity\w*",
     r"\bactiveInputModes\b",
 )
+# UserDefaults itself: SETTINGS_STORE and SETTINGS_STORE_TEST only.
+USER_DEFAULTS_SYMBOL = r"\bUserDefaults\b"
+# Another preferences domain (a shared container) and wiping one: only the store's test, which makes a
+# throwaway domain and removes it.
+DEFAULTS_DOMAIN_SYMBOLS = (r"\bsuiteName\b", r"\bremovePersistentDomain\b")
+# What the store file has no use for: it reads and writes its four keys only.
+SETTINGS_STORE_REFUSED = (r"\bregister\s*\(", r"\bdictionaryRepresentation\b", r"\bpersistentDomain\b",
+                          r"\bsetPersistentDomain\b", r"\bsetVolatileDomain\b", r"\bvolatileDomain\b")
 
 # The judge: the step that runs this file, written exactly like this in both workflows.
 CHECK_COMMAND = "python3 tools/check.py"
@@ -883,8 +901,10 @@ def rule_privacy_manifest(repo: Repo) -> list[str]:
     for key in ("NSPrivacyTrackingDomains", "NSPrivacyCollectedDataTypes"):
         if manifest.get(key) != []:
             fails.append(f"{PRIVACY}: {key} must be present and empty (nothing is collected)")
-    if not isinstance(manifest.get("NSPrivacyAccessedAPITypes"), list):
-        fails.append(f"{PRIVACY}: NSPrivacyAccessedAPITypes must be present (an array)")
+    if manifest.get("NSPrivacyAccessedAPITypes") != PRIVACY_ACCESSED_API_TYPES:
+        fails.append(f"{PRIVACY}: NSPrivacyAccessedAPITypes must be exactly one entry, "
+                     "NSPrivacyAccessedAPICategoryUserDefaults with the one reason CA92.1 (the settings); "
+                     f"found {manifest.get('NSPrivacyAccessedAPITypes')!r}")
     return fails
 
 
@@ -1269,10 +1289,27 @@ def rule_schema_v1_frozen(repo: Repo) -> list[str]:
 
 
 def rule_no_required_reason_api(repo: Repo) -> list[str]:
-    return swift_symbol_fails(repo, repo.under("App/", ".swift") + repo.under("Core/", ".swift"),
-                              REQUIRED_REASON_SYMBOLS,
-                              "is on Apple's required-reason API list and the privacy manifest declares none; "
-                              "using it is a privacy manifest change the reviewer reads first")
+    paths = repo.under("App/", ".swift") + repo.under("Core/", ".swift")
+    fails = swift_symbol_fails(repo, paths, REQUIRED_REASON_SYMBOLS,
+                               "is on Apple's required-reason API list and the privacy manifest does not declare "
+                               "it; using it is a privacy manifest change the reviewer reads first")
+    fails += swift_symbol_fails(repo, [p for p in paths if p not in (SETTINGS_STORE, SETTINGS_STORE_TEST)],
+                                (USER_DEFAULTS_SYMBOL,),
+                                f"is named only in {SETTINGS_STORE} (the settings, declared in the privacy "
+                                "manifest with reason CA92.1) and its test")
+    fails += swift_symbol_fails(repo, [p for p in paths if p != SETTINGS_STORE_TEST], DEFAULTS_DOMAIN_SYMBOLS,
+                                "reaches a preferences domain other than the app's own; the settings use "
+                                "`UserDefaults.standard` only (no shared container)")
+    if SETTINGS_STORE in repo.files:
+        fails += swift_symbol_fails(repo, [SETTINGS_STORE], SETTINGS_STORE_REFUSED,
+                                    "is more than the store needs: it reads and writes its four keys only")
+        for number, line in enumerate(repo.files[SETTINGS_STORE].splitlines(), 1):
+            code = swift_code(line)
+            if (re.search(r"\b(?:let|var)\b", code) and re.search(USER_DEFAULTS_SYMBOL, code)
+                    and not re.match(r"\s*private\s+(?:static\s+)?(?:let|var)\b", code)):
+                fails.append(f"{SETTINGS_STORE}:{number}: a UserDefaults property must be `private`, so "
+                             "nothing outside the store reaches the preferences through it")
+    return fails
 
 
 def rule_store_private(repo: Repo) -> list[str]:
@@ -1514,8 +1551,21 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "Core/Package.swift", '\nlet extra: Package.Dependency = .package(url: "https://example.com/x", from: "1.0.0")\n')),
         ("a tracked Package.resolved", lambda r: r.track("App/Roundsmith.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")),
     ]),
-    ("the privacy manifest declares no tracking and no collection", rule_privacy_manifest, [
+    ("the privacy manifest declares no tracking, no collection, and UserDefaults for CA92.1 only", rule_privacy_manifest, [
         ("no manifest", lambda r: r.drop(PRIVACY)),
+        ("a second API category", sub(
+            PRIVACY, r"(<key>NSPrivacyAccessedAPITypes</key>\s*<array>)",
+            r"\1<dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategorySystemBootTime</string>"
+            r"<key>NSPrivacyAccessedAPITypeReasons</key><array><string>35F9.1</string></array></dict>")),
+        ("a second reason", sub(PRIVACY, r"<string>CA92\.1</string>", "<string>CA92.1</string><string>1C8F.1</string>")),
+        ("another reason", sub(PRIVACY, r"<string>CA92\.1</string>", "<string>1C8F.1</string>")),
+        ("no reason", sub(PRIVACY, r"<array>\s*<string>CA92\.1</string>\s*</array>", "<array/>")),
+        ("another category", sub(PRIVACY, r"NSPrivacyAccessedAPICategoryUserDefaults",
+                                 "NSPrivacyAccessedAPICategoryFileTimestamp")),
+        ("the UserDefaults entry removed", sub(PRIVACY, r"<array>\s*<dict>[\s\S]*?</dict>\s*</array>", "<array/>")),
+        ("the accessed API key removed", sub(
+            PRIVACY, r"\s*<key>NSPrivacyAccessedAPITypes</key>\s*<array>\s*<dict>[\s\S]*?</dict>\s*</array>", "")),
+        ("the entry written twice", sub(PRIVACY, r"(<array>\s*)(<dict>[\s\S]*?</dict>)", r"\1\2\2")),
         ("tracking on", sub(PRIVACY, r"(<key>NSPrivacyTracking</key>\s*)<false/>", r"\1<true/>")),
         ("a collected data type", sub(
             PRIVACY, r"(<key>NSPrivacyCollectedDataTypes</key>\s*)<array/>",
@@ -1796,9 +1846,45 @@ RULES: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
         ("a comment changed", sub(SCHEMA_V1, r"// FROZEN\.", "// Frozen.")),
         ("the file deleted", lambda r: r.drop(SCHEMA_V1)),
     ]),
-    ("no required-reason API while the privacy manifest declares none", rule_no_required_reason_api, [
+    ("required-reason API: UserDefaults in one file, nothing else", rule_no_required_reason_api, [
         ("UserDefaults in the app", add("App/Roundsmith/Mutant.swift", 'import Foundation\nUserDefaults.standard.set(true, forKey: "seeded")\n')),
+        ("UserDefaults in a settings view", add(
+            "App/Roundsmith/Settings/Mutant.swift", 'import SwiftUI\nlet on = UserDefaults.standard.bool(forKey: "settings.voice")\n')),
+        ("UserDefaults in the audio layer", add(
+            "App/Roundsmith/Audio/Mutant.swift", 'import Foundation\nlet id = UserDefaults.standard.string(forKey: "settings.voiceIdentifier")\n')),
+        ("UserDefaults in another test file", add(
+            "App/RoundsmithTests/Mutant.swift", "import Foundation\nlet d = UserDefaults.standard\n")),
+        ("UserDefaults in a UI test", add(
+            "App/RoundsmithUITests/Mutant.swift", "import Foundation\nlet d = UserDefaults.standard\n")),
         ("AppStorage in a view", add("App/Roundsmith/Mutant.swift", 'import SwiftUI\nstruct V { @AppStorage("voice") var voice = true }\n')),
+        ("@AppStorage in the settings folder", add(
+            "App/Roundsmith/Settings/Mutant.swift", 'import SwiftUI\nstruct V { @AppStorage("settings.voice") var voice = true }\n')),
+        ("AppStorage in the store file", append(
+            SETTINGS_STORE, 'struct Mutant { @AppStorage("settings.beeps") var beeps = true }\n')),
+        ("AppStorage in the store's test", append(
+            SETTINGS_STORE_TEST, 'struct Mutant { @AppStorage("settings.beeps") var beeps = true }\n')),
+        ("NSUserDefaults in the store file", append(SETTINGS_STORE, "let mutant = NSUserDefaults.standard\n")),
+        ("CFPreferences in the app", add(
+            "App/Roundsmith/Mutant.swift",
+            'import Foundation\nlet v = CFPreferencesCopyAppValue("k" as CFString, kCFPreferencesCurrentApplication)\n')),
+        ("CFPreferences in the store file", append(SETTINGS_STORE, "func mutant() { CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication) }\n")),
+        ("CFPreferences in the store's test", append(SETTINGS_STORE_TEST, "func mutant() { CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication) }\n")),
+        ("a shared container in the store file", sub(
+            SETTINGS_STORE, r"UserDefaults = \.standard", 'UserDefaults = UserDefaults(suiteName: "group.com.roundsmith.app")!')),
+        ("suiteName in another test file", add(
+            "App/RoundsmithTests/Mutant.swift", 'import Foundation\nlet d = UserDefaults(suiteName: "x")\n')),
+        ("suiteName without UserDefaults in the app", add(
+            "App/Roundsmith/Mutant.swift", 'import Foundation\nlet name: String? = nil\nlet d = Defaults(suiteName: name)\n')),
+        ("a domain wiped in the store file", append(
+            SETTINGS_STORE, 'func mutant() { UserDefaults.standard.removePersistentDomain(forName: "com.roundsmith.app") }\n')),
+        ("defaults registered in the store file", append(
+            SETTINGS_STORE, 'func mutant(_ d: Any) { register(defaults: ["settings.voice": true]) }\n')),
+        ("every key read in the store file", append(
+            SETTINGS_STORE, "func mutant() -> Int { UserDefaults.standard.dictionaryRepresentation().count }\n")),
+        ("the defaults property not private", sub(SETTINGS_STORE, r"private let defaults: UserDefaults", "let defaults: UserDefaults")),
+        ("a second defaults property, not private", append(
+            SETTINGS_STORE, "extension SettingsStore { static var shared = UserDefaults.standard }\n")),
+        ("system uptime in the store file", append(SETTINGS_STORE, "let mutant = ProcessInfo.processInfo.systemUptime\n")),
         ("UserDefaults in Core", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation\nlet d = UserDefaults.standard\n")),
         ("system uptime", add("App/Roundsmith/Mutant.swift", "import Foundation\nlet t = ProcessInfo.processInfo.systemUptime\n")),
         ("mach_absolute_time", add("Core/Sources/WorkoutCore/Mutant.swift", "import Foundation\nlet t = mach_absolute_time()\n")),
@@ -1896,7 +1982,24 @@ ALLOWED: list[tuple[str, Callable[[Repo], list[str]], list[Mutant]]] = [
             "func clean(_ folder: URL) throws {\n    try Data().write(to: folder.appending(path: \"x\"))\n"
             "    try FileManager.default.removeItem(at: folder)\n}\n")),
     ]),
-    ("no required-reason API while the privacy manifest declares none", rule_no_required_reason_api, [
+    ("the privacy manifest declares no tracking, no collection, and UserDefaults for CA92.1 only", rule_privacy_manifest, [
+        ("the entry's two keys in the other order", sub(
+            PRIVACY,
+            r"(<key>NSPrivacyAccessedAPIType</key>\s*<string>[^<]*</string>)(\s*)"
+            r"(<key>NSPrivacyAccessedAPITypeReasons</key>\s*<array>\s*<string>CA92\.1</string>\s*</array>)",
+            r"\3\2\1")),
+    ]),
+    ("required-reason API: UserDefaults in one file, nothing else", rule_no_required_reason_api, [
+        ("the store reads one more key the same way", append(
+            SETTINGS_STORE, 'extension SettingsStore {\n    private static let probe = "settings.probe"\n}\n')),
+        ("suiteName named in a comment in the store file", append(
+            SETTINGS_STORE, "// UserDefaults(suiteName:) is never used here\n")),
+        ("the store's test makes and removes a throwaway domain", append(
+            SETTINGS_STORE_TEST,
+            'func mutant() throws {\n    let name = "x"\n    let d = UserDefaults(suiteName: name)!\n'
+            "    d.removePersistentDomain(forName: name)\n}\n")),
+        ("UserDefaults named in a comment in a view", add(
+            "App/Roundsmith/Settings/Mutant.swift", "// The settings are kept in UserDefaults by SettingsStore.\nlet x = 1\n")),
         ("a row's own creation time", add(
             "App/Roundsmith/Mutant.swift", "let createdAt = Date()\nlet updatedAt = createdAt\n")),
         ("a file's size in a test", add(

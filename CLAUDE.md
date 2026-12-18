@@ -34,7 +34,7 @@ Both exist; keep them true in the branch that changes what they describe.
 ## Rules every change keeps
 
 ### Privacy: nothing collected, nothing sent
-- The app makes no network request and collects nothing. The App Store privacy label is "Data Not Collected" and the privacy manifest says the same. Workouts and settings stay in the app's own storage on the phone.
+- The app makes no network request and collects nothing. The App Store privacy label is "Data Not Collected" and the privacy manifest says the same. Workouts and settings stay in the app's own storage on the phone. Settings are kept in the app's own preferences (UserDefaults), declared in the privacy manifest with reason CA92.1; nothing else uses a required-reason API.
 - No networking API, analytics, crash reporter or third-party package enters the app. `tools/check.py` fails on one.
 - A feature that would change this (HealthKit, iCloud sync, any account) is the owner's decision before any code.
 

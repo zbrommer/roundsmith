@@ -56,8 +56,19 @@ final class AppServices {
     private(set) lazy var preview: any VoicePreviewing = Self.makePreview()
     let haptics: any HapticPlaying = SystemHaptics()
     let screen: any ScreenAwakeControlling = SystemScreenAwake()
-    /// Kept in memory: a setting lasts until the app is closed.
-    let settings: any SettingsStoring = MemorySettingsStore()
+    /// Kept in the app's own preferences, so a setting lasts after the app is closed.
+    let settings: any SettingsStoring = AppServices.makeSettings()
+
+    /// `SettingsStore` always in a Release build. A Debug build started by a UI test with a store in
+    /// memory gets settings in memory too, so no test reads what another wrote to the Simulator.
+    static func makeSettings(arguments: [String] = ProcessInfo.processInfo.arguments) -> any SettingsStoring {
+        #if DEBUG
+        if arguments.contains(StoreFactory.memoryStoreArgument) || arguments.contains(StoreFactory.emptyStoreArgument) {
+            return MemorySettingsStore()
+        }
+        #endif
+        return SettingsStore()
+    }
 
     private static func makePreview() -> any VoicePreviewing {
         #if DEBUG
