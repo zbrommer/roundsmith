@@ -2248,8 +2248,10 @@ RESULT_CASES: list[tuple[str, str, Callable[[Any], bool]]] = [
                      and sorted(left_out) == ["ListUITests/-only-testing:Other()", "ListUITests/test$(touch x)()",
                                               "ListUITests/testA; rm -rf b()", "Outer/Inner/testNested()"])(
          *module.skip_arguments(SKIP_TESTS))),
-    ("nothing is skipped when no test is named as failed, or the list cannot be read", "refused",
+    ("nothing is skipped when no test is named as failed (only passed, skipped or expected failures), or the list cannot be read", "refused",
      lambda module: module.skip_arguments(result_tests(UI_OK)) == ([], []) and module.skip_arguments(None) == ([], [])
+     and module.skip_arguments(result_tests({**UI_OK, "FormUITests/testType()": "Skipped"})) == ([], [])
+     and module.skip_arguments(result_tests({**UI_OK, "FormUITests/testType()": "Expected Failure"})) == ([], [])
      and module.skip_arguments({"testNodes": "x"}) == ([], [])),
     ("the tests that passed are skipped on the second attempt, the failed one is not", "accepted",
      lambda module: module.skip_arguments(result_tests(UI_ONE_FAILED)) == (

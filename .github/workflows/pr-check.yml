@@ -76,10 +76,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: xcode-27
-    # The sum of the step limits below (build 20, Simulator 10, unit tests 15, UI tests 60, export 5), up to
-    # 6 minutes for the iPhone size table, and a few for the steps that have none. A run that passes takes
-    # about half an hour.
-    timeout-minutes: 120
+    # The sum of the step limits below (build 20, Simulator 10, unit tests 20, UI tests 60, export 10), up
+    # to 6 minutes for the iPhone size table, and a few for the steps that have none. A run that passes
+    # takes about 45 minutes.
+    timeout-minutes: 130
     env:
       XCODE: "27.2"
       XCODE_BUILD: "27B52"
@@ -142,20 +142,35 @@ jobs:
       # the Simulator, because a Simulator that does not answer fails tests that are fine. The second
       # attempt writes its own result bundle (unit-repeat.xcresult); that folder is what marks the repeat,
       # and tools/app_results.py names what failed first in the last line of the count step.
-      # A test may take 2 minutes at most (all of them take a few seconds), so a Simulator that stops
-      # answering ends the first attempt in time for the repeat. The limit: two attempts and a slow restart.
+      # The unit tests are Swift Testing tests, which xcodebuild's per-test time allowance does not stop.
+      # So each attempt is stopped after 8 minutes (one takes about 5.5, nearly all of it xcodebuild and
+      # the app starting) and a hung first attempt still leaves time for the repeat: 8 + a restart of
+      # about 3.5 + 6 fits the limit of 20.
       - name: Unit tests
         id: unit
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
           run_unit() {
             xcodebuild test-without-building -project App/Roundsmith.xcodeproj -scheme Roundsmith \
               -destination "platform=iOS Simulator,id=$DEV" -derivedDataPath "$RUNNER_TEMP/dd" \
-              -parallel-testing-enabled NO -test-timeouts-enabled YES \
-              -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 120 \
-              -only-testing:RoundsmithTests -resultBundlePath "$OUT/$1"
+              -parallel-testing-enabled NO -only-testing:RoundsmithTests -resultBundlePath "$OUT/$1" &
+            local test_pid=$! status=0
+            ( waited=0
+              while kill -0 "$test_pid" 2>/dev/null; do
+                if [ "$waited" -ge 480 ]; then
+                  echo "::warning::the unit tests ($1) ran for 8 minutes; stopping them"
+                  kill -TERM "$test_pid" 2>/dev/null || true
+                  exit 0
+                fi
+                sleep 5
+                waited=$((waited + 5))
+              done ) &
+            local watchdog=$!
+            wait "$test_pid" || status=$?
+            wait "$watchdog" || true
+            return "$status"
           }
           if run_unit unit.xcresult; then exit 0; fi
           echo "::warning::The unit tests failed on the first attempt. Restarting the Simulator and running them once more; the first attempt stays in the artifact (unit.xcresult)."
@@ -216,7 +231,7 @@ jobs:
       # reported and skipped. This step writes; the count step below only judges.
       - name: Export screenshots and summaries
         if: always()
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: python3 tools/app_results.py export "$OUT"
       # A pass is counted, not assumed: at least one unit test and one UI test passed, none failed, a test
       # that failed first passed by name on the second attempt, and a screenshot is in the artifact. The

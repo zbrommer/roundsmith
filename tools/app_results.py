@@ -35,7 +35,9 @@ UI_TARGET = "RoundsmithUITests"
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 BUNDLES = ("unit", "unit-repeat", "ui", "ui-repeat")
 NOT_FAILED = ("Passed", "Skipped", "Expected Failure")
-TOOL_TIMEOUT = 240
+# One xcresulttool call; the export step makes at most ten, inside its 10-minute limit. Each took a
+# second or two in the runs read so far.
+TOOL_TIMEOUT = 50
 
 
 class Verdict(NamedTuple):
@@ -95,10 +97,11 @@ def skip_arguments(tests: Any) -> tuple[list[str], list[str]]:
     """(the `-skip-testing:` arguments for a second UI attempt, the passed tests left out of them).
 
     One argument per test that passed by name. A passed test whose name is not two plain identifiers is
-    left out, so it runs again. When no test is listed as anything but passed, nothing is skipped: the
-    first attempt failed for a reason no test carries, and the second attempt runs every test."""
+    left out, so it runs again. When no test is listed as failed (passed, skipped or an expected failure
+    only), nothing is skipped: the first attempt failed for a reason no test carries, and the second
+    attempt runs every test."""
     cases = test_cases(tests)
-    if not any(result != "Passed" for result in cases.values()):
+    if not any(result not in NOT_FAILED for result in cases.values()):
         return [], []
     arguments, left_out = [], []
     for identifier, result in cases.items():
