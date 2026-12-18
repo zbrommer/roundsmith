@@ -22,7 +22,7 @@ A brief gives the goal, why it matters, what done looks like, the card id, the f
 ## Flow for a change
 1. **Build.** `engineering` on a branch, to a green PR with its `Self-review:` line. Sensitive new handling gets the design read first (`review-gate`).
 2. **Review.** One `reviewer` run on the finished head. Send a `blocked` verdict back to the author with SendMessage (it still holds the context); one delta re-review at most.
-3. **Land.** The `merger` skill. The author lands its own PR when you give it the turn; for a batch, one `engineering` run lands them in order. One landing at a time, and your own commits are pushed first.
+3. **Land.** The `merger` skill. Brief it with the reviewer's whole verdict block, `second attempt:` lines included. The author lands its own PR when you give it the turn; for a batch, one `engineering` run lands them in order. One landing at a time, and your own commits are pushed first.
 4. **Verify.** The `pr-check` run on main is green, and for app changes you have read the UI-test screenshots from the PR's Mac run. Test it, then ship: no soak period.
 5. **TestFlight** when there is something for the owner to see or hear: the `ios-release` skill (build and upload are routine). Give the owner the build number and a numbered list of at most eight things to try, each with what they should see or hear. Their result per item comes back as pass or as a bug you card.
 
