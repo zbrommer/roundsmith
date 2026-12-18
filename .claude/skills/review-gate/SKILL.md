@@ -9,7 +9,7 @@ Every PR gets one independent review of its finished head, by the `reviewer` age
 
 ## Sensitive diffs
 A diff is **sensitive** when it touches any of:
-- `.github/workflows/`, signing or export settings, or `tools/check.py` (the judge of every PR);
+- `.github/workflows/`, signing or export settings, `tools/check.py` (the judge of every PR) or `tools/app_results.py` (which decides whether the app tests passed);
 - the app's `Info.plist` background modes, entitlements or capabilities;
 - the audio session: its category, options, activation, and how cues are scheduled in the background;
 - the privacy manifest (`PrivacyInfo.xcprivacy`), or any new framework, API or package that reads or sends user data;
