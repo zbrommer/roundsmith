@@ -120,7 +120,7 @@ The unit tests and the UI tests are two steps, because one attempt at everything
   - on a push to main, the second attempt runs every UI test. A test that fails only when it runs after another would pass alone every time; on main it gets no such chance.
 - A UI test may take 8 minutes (`-default-test-execution-time-allowance 480`; the slowest takes about 4), so a test that hangs fails under its own name.
 
-Limits: build 20 minutes, Simulator wait 10, unit tests 20, UI tests 60, export 10, the job 130 (their sum, up to 6 minutes for the iPhone size table, and a few for the steps without one). The UI limit holds a first attempt with one test hung to its 8 minutes (about 28), a slow restart (6) and a whole second attempt (20). The unit tests are Swift Testing tests, which the per-test allowance does not stop, so the step stops each unit attempt after 8 minutes itself (one takes about 5.5, nearly all of it xcodebuild and the app starting): a hung first attempt still leaves room for its repeat. Each `xcresulttool` call in the export step has 50 seconds. The `app` job of a run that passes takes about half an hour (29.5 minutes in run 50225629365); a run with one repeat of each kind took 44 (run 50208853558).
+Limits: build 20 minutes, Simulator wait 10, unit tests 20, UI tests 60, export 10, the job 130 (their sum, up to 6 minutes for the iPhone size table, and a few for the steps without one). The UI limit holds a first attempt with one test hung to its 8 minutes (about 28), a slow restart (6) and a whole second attempt (20). The unit tests are Swift Testing tests, which the per-test allowance does not stop, so the step stops each unit attempt after 8 minutes itself (one takes about 5.5, nearly all of it xcodebuild and the app starting). A first attempt stopped this way leaves no readable bundle, so the run stays red even if its repeat passes: a hang is a failure to look at, not a flake. Each `xcresulttool` call in the export step has 50 seconds. The `app` job of a run that passes takes about half an hour (29.5 minutes in run 50225629365); a run with one repeat of each kind took 44 (run 50208853558).
 
 ### The verdict of the Mac job
 
@@ -133,7 +133,7 @@ Whether a repeat happened is read from the bundles (a `-repeat` bundle, or a fir
 
 | Last line | Meaning |
 |---|---|
-| `App tests PASS: 147 passed, 0 failed, 0 skipped, 50 screenshot(s)` | everything passed at once |
+| `App tests PASS: 161 passed, 0 failed, 0 skipped, 50 screenshot(s)` | everything passed at once |
 | `App tests PASS: … , on the second attempt: unit tests CueGraphTests/aPhrase…(); UI tests BuilderUITests/testX()` | a pass that needed a second attempt, with each test that failed first. The run also has a warning |
 | `App tests FAILED: … : <why>` | not a pass; the step fails |
 

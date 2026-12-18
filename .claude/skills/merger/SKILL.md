@@ -10,11 +10,12 @@ PRs land one at a time, by the Engineering agent the chief gave the turn to (a P
 ## Before you land
 For each PR in your brief, in order:
 - **Verdict.** Your brief carries one line per PR: `#<n> <head sha7> review: clear`. `gh pr view <n> --json headRefOid,title,body,mergeable,statusCheckRollup` must show a head that starts with that sha, every check green, and `mergeable: MERGEABLE`. A newer head needs a fresh verdict; no verdict or `blocked` means report it and leave it.
+- **Second attempt.** An `App tests PASS:` line that says `on the second attempt` clears a PR only when the review verdict names the test that failed first and the cause found in `first-attempt-summary.json`. The same test named on two runs is a bug card, not a pass.
 - **Held PRs.** A title or body saying "DO NOT MERGE" or "hold" is never merged, even if green and listed. Report it as held.
 - **Conflicts** (`CONFLICTING`) go back to the PR's author: merge `origin/main` in its worktree, push, and report the new head for a delta review.
 
 ## Land
-1. `gh pr merge <n> --rebase --match-head-commit <full reviewed sha>`. The flag makes GitHub refuse if the head moved after the review. main gets the PR's commits with no merge commit.
+1. `gh pr merge <n> --rebase --match-head-commit <full reviewed sha>`. The flag makes GitHub refuse if the head moved after the review. main gets the PR's commits with no merge commit. If GitHub answers "This branch can't be rebased" (the branch has a merge of main in it), use `--squash` with the same `--match-head-commit`: main gets the reviewed tree as one commit. Confirm `git diff <reviewed sha> origin/main` is empty.
 2. `gh pr view <n> --json state,mergeCommit` must say `MERGED`. Note the commit sha on main.
 3. Watch the check on main for that sha: `gh run list --workflow pr-check.yml --branch main -L 3 --json databaseId,headSha,status`, then `gh run watch <id> --exit-status`.
 4. **Next PR only after that run is green.** It is the gate for the combination of what just landed with what was already on main.
