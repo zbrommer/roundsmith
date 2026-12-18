@@ -141,7 +141,7 @@ Whether a repeat happened is read from the bundles (a `-repeat` bundle, or a fir
 
 ### The iPhone sizes on the image
 
-The step `List the iPhone sizes the runtimes support` prints, for every iOS runtime on the runner, each iPhone type it can simulate with its screen size in points, smallest first, and whether a simulator of that type is already made. It is information for choosing a small phone to test on; no test runs on any of them, and the step cannot fail the job. It runs last, after failed tests too, because while the Simulator was booting `simctl list runtimes` took more than a minute; when the runtimes still cannot be listed it prints every iPhone type Xcode knows, without the runtime column.
+The step `List the iPhone sizes the runtimes support` prints, for every iOS runtime on the runner, each iPhone type it can simulate with its screen size in points, smallest first, and whether a simulator of that type is already made. It is information for choosing a small phone to test on; no test runs on any of them, and the step cannot fail the job. It runs last, after failed tests too, because while the Simulator was booting `simctl list runtimes` took more than a minute; when the runtimes still cannot be listed it prints every iPhone type Xcode knows, without the runtime column. The size is read from the device type's bundle: any property list in it with a width, height and scale under a screen or display key (on Xcode 27.2, `profile.plist` has no screen keys). When none is found, the step prints that bundle's property lists and files once, below the tables.
 
 ### When the Mac job never starts
 
