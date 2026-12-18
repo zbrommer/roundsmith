@@ -14,8 +14,8 @@ final class FakeVoices: VoiceListing {
         return listed
     }
 
-    func isOnPhone(_ identifier: String) -> Bool {
-        onPhone.contains(identifier)
+    func option(for identifier: String) -> VoiceOption? {
+        onPhone.contains(identifier) ? VoiceOption(id: identifier, name: "Voice \(identifier)", detail: "English") : nil
     }
 }
 
@@ -164,6 +164,43 @@ struct SettingsViewModelTests {
         voices.onPhone = ["voice.a", "voice.unlisted"]
         let model = makeModel()
         model.refreshVoices()
+        #expect(!model.chosenVoiceMissing)
+    }
+
+    @Test func aChosenVoiceTheListLeavesOutIsShownAsTheSelectedRow() {
+        // French chosen, then French taken out of the phone's languages: the voice still speaks, so the
+        // screen must still mark it.
+        store.save(CueSettings(voiceIdentifier: "voice.french"))
+        voices.listed = [VoiceSection(id: "en", title: "English", voices: [VoiceOption(id: "voice.a", name: "A", detail: "English")])]
+        voices.onPhone = ["voice.a", "voice.french"]
+        let model = makeModel()
+        model.refreshVoices()
+        #expect(model.chosenVoiceUnlisted == VoiceOption(id: "voice.french", name: "Voice voice.french", detail: "English"))
+
+        // Chosen from the list, or Automatic: the list marks it, no extra row.
+        model.chooseVoice("voice.a")
+        #expect(model.chosenVoiceUnlisted == nil)
+        model.chooseVoice(nil)
+        #expect(model.chosenVoiceUnlisted == nil)
+    }
+
+    @Test func aVoiceThatIsGoneIsMissingNotUnlisted() {
+        store.save(CueSettings(voiceIdentifier: "voice.gone"))
+        voices.listed = [VoiceSection(id: "en", title: "English", voices: [VoiceOption(id: "voice.a", name: "A", detail: "English")])]
+        voices.onPhone = ["voice.a"]
+        let model = makeModel()
+        model.refreshVoices()
+        #expect(model.chosenVoiceMissing)
+        #expect(model.chosenVoiceUnlisted == nil)
+    }
+
+    @Test func aListedChosenVoiceHasNoExtraRow() {
+        store.save(CueSettings(voiceIdentifier: "voice.a"))
+        voices.listed = [VoiceSection(id: "en", title: "English", voices: [VoiceOption(id: "voice.a", name: "A", detail: "English")])]
+        voices.onPhone = ["voice.a"]
+        let model = makeModel()
+        model.refreshVoices()
+        #expect(model.chosenVoiceUnlisted == nil)
         #expect(!model.chosenVoiceMissing)
     }
 

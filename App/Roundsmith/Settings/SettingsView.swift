@@ -45,6 +45,10 @@ struct SettingsView: View {
                         voiceRow(title: SettingsViewModel.missingVoiceTitle, detail: SettingsViewModel.missingVoiceNote,
                                  selected: true, id: "settings.voice.missing") {}
                     }
+                    if let unlisted = model.chosenVoiceUnlisted {
+                        voiceRow(title: unlisted.name, detail: "\(unlisted.detail) · \(SettingsViewModel.unlistedVoiceNote)",
+                                 selected: true, id: "settings.voice.chosen") {}
+                    }
                     voiceRow(title: SettingsViewModel.automaticTitle, detail: SettingsViewModel.automaticNote,
                              selected: model.chosenVoice == nil, id: "settings.voice.automatic") {
                         model.chooseVoice(nil)

@@ -17,6 +17,7 @@ final class SettingsViewModel {
     static let hapticsNote = "A tap on each of the last three seconds and at each step, while the screen is on."
     static let missingVoiceTitle = "Voice no longer on this phone"
     static let missingVoiceNote = "The voice you chose is not on this phone any more. The phone's own voice speaks until you choose another."
+    static let unlistedVoiceNote = "Chosen earlier, not in the lists below"
     static let automaticTitle = "Automatic"
     static let automaticNote = "The phone's English voice"
     static let moreVoicesNote = "More voices can be downloaded in the phone's Settings app, under Accessibility."
@@ -28,6 +29,10 @@ final class SettingsViewModel {
     /// True when a voice is chosen and the phone no longer has it. Decided by asking for that voice by
     /// its identifier, not by its absence from the list: a voice the list leaves out still speaks.
     private(set) var chosenVoiceMissing = false
+    /// The chosen voice when the phone has it and the list leaves it out (its language is no longer one of
+    /// the phone's, or it is a sound-effect voice). The screen shows it as its own selected row, so the
+    /// voice that will speak is always the one marked.
+    private(set) var chosenVoiceUnlisted: VoiceOption?
 
     @ObservationIgnored private let store: any SettingsStoring
     @ObservationIgnored private let voices: any VoiceListing
@@ -123,6 +128,14 @@ final class SettingsViewModel {
     }
 
     private func checkChosenVoice() {
-        chosenVoiceMissing = settings.voiceIdentifier.map { !voices.isOnPhone($0) } ?? false
+        guard let identifier = settings.voiceIdentifier else {
+            chosenVoiceMissing = false
+            chosenVoiceUnlisted = nil
+            return
+        }
+        let onPhone = voices.option(for: identifier)
+        let listed = sections.contains { section in section.voices.contains { $0.id == identifier } }
+        chosenVoiceMissing = onPhone == nil
+        chosenVoiceUnlisted = listed ? nil : onPhone
     }
 }
