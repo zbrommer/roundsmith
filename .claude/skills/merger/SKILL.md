@@ -9,8 +9,8 @@ PRs land one at a time, by the Engineering agent the chief gave the turn to (a P
 
 ## Before you land
 For each PR in your brief, in order:
-- **Verdict.** Your brief carries one line per PR: `#<n> <head sha7> review: clear`. `gh pr view <n> --json headRefOid,title,body,mergeable,statusCheckRollup` must show a head that starts with that sha, every check green, and `mergeable: MERGEABLE`. A newer head needs a fresh verdict; no verdict or `blocked` means report it and leave it.
-- **Second attempt.** An `App tests PASS:` line that says `on the second attempt` clears a PR only when the review verdict names the test that failed first and the cause found in `first-attempt-summary.json`. The same test named on two runs is a bug card, not a pass.
+- **Verdict.** Your brief carries the reviewer's verdict block per PR: the line `#<n> <head sha7> review: clear` and any `second attempt:` lines under it. `gh pr view <n> --json headRefOid,title,body,mergeable,statusCheckRollup` must show a head that starts with that sha, every check green, and `mergeable: MERGEABLE`. A newer head needs a fresh verdict; no verdict or `blocked` means report it and leave it.
+- **Second attempt.** A green check does not show it: read the last line of the PR's Mac job with `gh run view <run id> --log --job <app job id> | grep "App tests"` (ids from `gh pr checks <n>`; skip when the `app` job was skipped). A line that says `on the second attempt` clears the PR only when the verdict block has a `second attempt: <test>: <cause>` line for each test it names. Otherwise report it and leave it.
 - **Held PRs.** A title or body saying "DO NOT MERGE" or "hold" is never merged, even if green and listed. Report it as held.
 - **Conflicts** (`CONFLICTING`) go back to the PR's author: merge `origin/main` in its worktree, push, and report the new head for a delta review.
 
