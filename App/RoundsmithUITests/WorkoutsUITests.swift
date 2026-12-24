@@ -317,6 +317,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         shoot(app, "63-dark-builder")
         block.tap()
         XCTAssertTrue(app.staticTexts["step.summary"].waitForExistence(timeout: 10), "the step editor never opened")
+        assertDark("the step editor")
         shoot(app, "64-dark-step-editor")
     }
 

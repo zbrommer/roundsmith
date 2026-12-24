@@ -27,6 +27,8 @@ nonisolated enum Theme {
     static let text = Pair(light: StepPalette.ink, dark: StepPalette.RGB(0xF5F3F0))
     /// The second line of a row, and notes.
     static let quiet = Pair(light: StepPalette.RGB(0x5A636E), dark: StepPalette.RGB(0xA6AEB8))
+    /// What is wrong with a form. The system's red is too light to read on white.
+    static let problem = Pair(light: StepPalette.RGB(0xC4231A), dark: StepPalette.RGB(0xFF7A70))
     /// Fields and the quieter buttons.
     static let surface = Pair(light: StepPalette.RGB(0xF0F1F3), dark: StepPalette.RGB(0x242A31))
     static let line = Pair(light: StepPalette.RGB(0xDFE2E6), dark: StepPalette.RGB(0x353C45))
