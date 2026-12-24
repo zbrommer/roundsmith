@@ -158,6 +158,22 @@ final class PlayerUITests: XCTestCase {
         XCTAssertFalse(countdown.exists, "a countdown shows before Start")
         shoot(app, "02-ready")
 
+        // The rounds open to show each exercise and rest, and close again. Week 1 has five warm-up steps,
+        // so its rounds are steps 5 to 15.
+        let rounds = app.buttons["player.part.5"]
+        let firstRound = app.descendants(matching: .any)["player.step.5"]
+        XCTAssertFalse(firstRound.exists, "the rounds are open before a tap")
+        rounds.tap()
+        XCTAssertTrue(firstRound.waitForExistence(timeout: 5), "a tap did not open the rounds")
+        XCTAssertEqual(firstRound.label, "Round 1, Fast march, 30 sec")
+        XCTAssertEqual(app.descendants(matching: .any)["player.step.6"].label, "Rest, 1 min 30 sec")
+        XCTAssertEqual(app.descendants(matching: .any)["player.step.7"].label, "Round 2, Chair squat, 30 sec")
+        XCTAssertGreaterThanOrEqual(firstRound.frame.minY, rounds.frame.maxY - 1, "the rounds do not open below their line")
+        XCTAssertTrue(start.isHittable, "Start is gone with the rounds open")
+        shoot(app, "55-ready-rounds-open")
+        rounds.tap()
+        XCTAssertTrue(firstRound.waitForNonExistence(timeout: 5), "a second tap did not close the rounds")
+
         // Running: the countdown moves.
         start.tap()
         let pauseResume = app.buttons["player.pauseResume"]
@@ -257,6 +273,11 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(start.isHittable, "Start cannot be tapped at a large text size")
         XCTAssertTrue(app.buttons["player.close"].isHittable, "the start screen cannot be closed at a large text size")
         shoot(app, "52-ready-large-text")
+        app.buttons["player.part.5"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["player.step.5"].waitForExistence(timeout: 5), "the rounds do not open at a large text size")
+        app.swipeUp()
+        assertWhole(app, ["player.start", "player.close"], "large text, rounds open")
+        shoot(app, "56-ready-rounds-open-large-text")
         start.tap()
         let pauseResume = app.buttons["player.pauseResume"]
         XCTAssertTrue(pauseResume.waitForExistence(timeout: 5), "the controls never appeared")

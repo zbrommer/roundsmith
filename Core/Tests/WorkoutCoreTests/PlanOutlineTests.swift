@@ -36,6 +36,31 @@ struct PlanOutlineTests {
         ])
     }
 
+    @Test func aRepeatBlockHoldsEveryRoundAndTheRestsBetweenThem() throws {
+        let workout = Workout(name: "A", blocks: [
+            .step(WorkoutStep(name: "March", seconds: 60, kind: .warmUp)),
+            .repeating(RepeatBlock(rounds: 3, workSeconds: 30, restSeconds: 90, exercises: ["Squat", "Lunge"])),
+        ])
+        let rounds = try #require(workout.expanded().outline.last)
+        // The exercises start over in round 3, and no rest follows the last round.
+        #expect(rounds.steps.map { "\($0.round ?? 0) \($0.name) \($0.seconds)" } == [
+            "1 Squat 30", "1 Rest 90", "2 Lunge 30", "2 Rest 90", "3 Squat 30",
+        ])
+    }
+
+    @Test func theLinesHoldEveryStepOnceAndInOrder() {
+        for workout in StarterTemplates.all {
+            let plan = workout.expanded()
+            #expect(plan.outline.flatMap(\.steps) == plan.steps, "\(workout.name)")
+        }
+    }
+
+    @Test func onlyALineThatHidesSomethingHasMoreToShow() {
+        #expect(StarterTemplates.easyDay.expanded().outline.map(\.hasMoreToShow) == [true, false, true])
+        let one = Workout(name: "A", blocks: [.repeating(RepeatBlock(rounds: 1, workSeconds: 20, restSeconds: 10, exercises: ["Lunge"]))])
+        #expect(one.expanded().outline.map(\.hasMoreToShow) == [true])
+    }
+
     @Test func aWorkoutWithNothingInItHasNoLines() {
         #expect(Workout(name: "A", blocks: []).expanded().outline.isEmpty)
     }

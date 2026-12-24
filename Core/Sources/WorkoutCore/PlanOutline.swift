@@ -10,6 +10,14 @@ public struct PlanPart: Sendable, Hashable, Identifiable {
     /// "5 steps", "30 s work, 90 s rest", or the kind of a single step. Nil when it would only repeat the title.
     public let detail: String?
     public let seconds: Int
+    /// What the line sums up, in order.
+    public let steps: [TimedStep]
+
+    /// Whether the steps say more than the line does. One single step is already named by it; the exercise
+    /// of a round is not, even when there is one round.
+    public var hasMoreToShow: Bool {
+        steps.count > 1 || steps.first?.round != nil
+    }
 }
 
 extension ExpandedWorkout {
@@ -43,14 +51,14 @@ extension ExpandedWorkout {
                 detail += ", \(LengthText.short(rest.seconds)) rest"
             }
             return PlanPart(id: first.index, kind: .work, title: "\(rounds) \(rounds == 1 ? "round" : "rounds")",
-                            detail: detail, seconds: seconds)
+                            detail: detail, seconds: seconds, steps: group)
         }
         let word = first.kind.defaultName
         if group.count == 1 {
             return PlanPart(id: first.index, kind: first.kind, title: first.name,
-                            detail: first.name == word ? nil : word, seconds: seconds)
+                            detail: first.name == word ? nil : word, seconds: seconds, steps: group)
         }
-        return PlanPart(id: first.index, kind: first.kind, title: word, detail: "\(group.count) steps", seconds: seconds)
+        return PlanPart(id: first.index, kind: first.kind, title: word, detail: "\(group.count) steps", seconds: seconds, steps: group)
     }
 }
 

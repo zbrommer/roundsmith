@@ -85,6 +85,9 @@ private struct PlayerReadyView: View {
     let model: PlayerViewModel
     let close: () -> Void
 
+    /// The parts that show their steps, by id. Kept here so that turning the phone does not close them.
+    @State private var open: Set<Int> = []
+
     var body: some View {
         GeometryReader { proxy in
             if proxy.size.width > proxy.size.height {
@@ -159,7 +162,28 @@ private struct PlayerReadyView: View {
         VStack(spacing: 0) {
             ForEach(model.plan.outline) { part in
                 Divider()
-                PlanPartRow(part: part)
+                if part.hasMoreToShow {
+                    let isOpen = open.contains(part.id)
+                    Button {
+                        withAnimation {
+                            open.formSymmetricDifference([part.id])
+                        }
+                    } label: {
+                        PlanPartRow(part: part, isOpen: isOpen)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(isOpen ? "expanded" : "collapsed")
+                    .accessibilityHint(isOpen ? "Hides the steps" : "Shows the steps")
+                    .accessibilityIdentifier("player.part.\(part.id)")
+                    if isOpen {
+                        PlanPartSteps(part: part)
+                    }
+                } else {
+                    PlanPartRow(part: part)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("player.part.\(part.id)")
+                }
             }
         }
     }
@@ -176,8 +200,10 @@ private struct PlayerReadyView: View {
     }
 }
 
+/// One line of the outline. `isOpen` is nil for a line that has nothing more to show: it has no arrow.
 private struct PlanPartRow: View {
     let part: PlanPart
+    var isOpen: Bool?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -186,8 +212,17 @@ private struct PlanPartRow: View {
                 .frame(width: 14, height: 14)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(part.title)
-                    .font(.headline)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(part.title)
+                        .font(.headline)
+                    if let isOpen {
+                        Image(systemName: "chevron.down")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(Theme.quiet.color)
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                }
                 if let detail = part.detail {
                     Text(detail)
                         .font(.subheadline)
@@ -203,8 +238,61 @@ private struct PlanPartRow: View {
                 .layoutPriority(1)
         }
         .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("player.part.\(part.id)")
+    }
+}
+
+/// The steps of an open part under its line: each round with its number, exercise and time and the rest
+/// after it, or the single steps by name. Lazy, because a repeat block can have hundreds of rounds.
+private struct PlanPartSteps: View {
+    let part: PlanPart
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 10) {
+            ForEach(part.steps) { step in
+                line(step)
+            }
+        }
+        // In line with the words of the part, past its square.
+        .padding(.leading, 26)
+        .padding(.bottom, 16)
+    }
+
+    private func line(_ step: TimedStep) -> some View {
+        let isRest = step.round != nil && step.kind == .rest
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if let count = step.roundCount {
+                // As wide as the last round's number, so the names line up.
+                Text("\(count)")
+                    .hidden()
+                    .overlay(alignment: .trailing) {
+                        if let round = step.round, !isRest {
+                            Text("\(round)")
+                                .fixedSize()
+                        }
+                    }
+                    .foregroundStyle(Theme.quiet.color)
+            }
+            Text(step.name)
+                .fontWeight(isRest ? .regular : .semibold)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(TimeText.clock(step.seconds))
+                .lineLimit(1)
+                .layoutPriority(1)
+        }
+        .font(.subheadline)
+        .monospacedDigit()
+        .foregroundStyle(isRest ? Theme.quiet.color : Theme.text.color)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken(step, isRest: isRest))
+        .accessibilityIdentifier("player.step.\(step.index)")
+    }
+
+    /// "Round 1, Squat, 30 sec"
+    private func spoken(_ step: TimedStep, isRest: Bool) -> String {
+        let words = "\(step.name), \(TimeWheel.text(step.seconds))"
+        guard let round = step.round, !isRest else { return words }
+        return "Round \(round), \(words)"
     }
 }
 
