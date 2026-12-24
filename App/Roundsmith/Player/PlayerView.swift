@@ -151,11 +151,7 @@ private struct PlayerReadyView: View {
 
     private var total: some View {
         let clock = TimeText.clock(model.plan.totalSeconds)
-        return BigNumber(text: clock, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel("\(clock) in all")
-            .accessibilityIdentifier("player.total")
+        return BigNumber(text: clock, spoken: "\(clock) in all", id: "player.total", alignment: .leading)
     }
 
     private var parts: some View {
@@ -340,12 +336,9 @@ private struct PlayerRunningView: View {
 
     private func countdown(_ state: EngineState) -> some View {
         let seconds = state.stepSecondsLeft
-        return BigNumber(text: TimeText.countdown(seconds), sizedFor: seconds < 60 ? "00" : nil)
+        return BigNumber(text: TimeText.countdown(seconds), spoken: "\(seconds) seconds left in this step",
+                         id: "player.countdown", steady: true, sizedFor: seconds < 60 ? "00" : nil)
             .foregroundStyle(paused ? StepPalette.color(for: kind) : ink)
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel("\(seconds) seconds left in this step")
-            .accessibilityIdentifier("player.countdown")
     }
 
     private func controls(_ state: EngineState) -> some View {
@@ -533,13 +526,10 @@ private struct PlayerFinishedView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             // As large as the width allows, and never so tall that the lines under it have no room.
-            BigNumber(text: "Done", alignment: .leading)
+            BigNumber(text: "Done", spoken: "Workout complete", id: "player.stepName", alignment: .leading,
+                      traits: [.isStaticText, .isHeader])
                 .frame(minHeight: 60, maxHeight: 190)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits([.isStaticText, .isHeader])
-                .accessibilityLabel("Workout complete")
-                .accessibilityIdentifier("player.stepName")
             WorkoutStrip(steps: model.plan.steps)
                 .frame(height: 36)
             // A long name on a phone on its side has little room: then the words scroll, and the button stays.

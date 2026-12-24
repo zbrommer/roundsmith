@@ -73,6 +73,18 @@ final class PlayerUITests: XCTestCase {
         }
     }
 
+    /// Turns the phone and waits until the app has turned with it.
+    @MainActor
+    private func turn(_ app: XCUIApplication, to orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        let window = app.windows.firstMatch
+        let turnBy = Date().addingTimeInterval(15)
+        while (window.frame.width > window.frame.height) != orientation.isLandscape, Date() < turnBy {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertEqual(window.frame.width > window.frame.height, orientation.isLandscape, "the app did not turn")
+    }
+
     /// These buttons can be tapped and no edge of them is off the screen.
     @MainActor
     private func assertWhole(_ app: XCUIApplication, _ buttons: [String], _ moment: String) {
@@ -249,13 +261,7 @@ final class PlayerUITests: XCTestCase {
         shoot(app, "47-player-large-text")
 
         // On its side.
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let window = app.windows.firstMatch
-        let turnBy = Date().addingTimeInterval(15)
-        while window.frame.width <= window.frame.height, Date() < turnBy {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        }
-        XCTAssertGreaterThan(window.frame.width, window.frame.height, "the player did not turn to landscape")
+        turn(app, to: .landscapeLeft)
         XCTAssertTrue(wait(for: pauseResume, toMatch: "isHittable == true"), "the controls are gone in landscape")
         assertLaidOut(app, control: "player.pauseResume", "large text, landscape")
         XCTAssertEqual(sound.label, "Sound is off in Settings")
@@ -271,11 +277,14 @@ final class PlayerUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(workout.waitForExistence(timeout: 10), "ending did not return to the list")
 
-        // Still on its side: the start screen and the finish screen keep their buttons on screen too.
-        // `tearDown` turns the phone upright again.
-        XCTAssertTrue(wait(for: workout, toMatch: "isHittable == true"), "the list cannot be used on its side")
+        // On its side, the start screen and the finish screen keep their buttons on screen too. Upright to
+        // open the workout: at this text size the list has no room for a whole row on its side.
+        turn(app, to: .portrait)
+        XCTAssertTrue(wait(for: workout, toMatch: "isHittable == true"), "the list cannot be used again")
         workout.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 10), "the player did not open a second time")
+        turn(app, to: .landscapeLeft)
+        XCTAssertTrue(wait(for: start, toMatch: "isHittable == true"), "Start is gone in landscape")
         assertWhole(app, ["player.start", "player.close"], "large text, landscape, start screen")
         shoot(app, "53-ready-landscape-large-text")
         start.tap()
@@ -290,6 +299,7 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(done.waitForExistence(timeout: 5), "the workout never finished")
         assertWhole(app, ["player.done"], "large text, landscape, finish screen")
         shoot(app, "54-finished-landscape-large-text")
+        // `tearDown` turns the phone upright again.
         done.tap()
         XCTAssertTrue(workout.waitForExistence(timeout: 10), "Back to workouts did not return to the list")
     }

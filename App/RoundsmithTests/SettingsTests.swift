@@ -309,23 +309,30 @@ struct PaletteContrastTests {
 
 @MainActor
 struct BigNumberTests {
-    private func width(_ text: String, _ font: UIFont) -> CGFloat {
-        (text as NSString).size(withAttributes: [.font: font]).width
+    @Test func aCountdownKeepsEveryDigitInItsPlace() {
+        let font = FigureFont.font(size: 100)
+        let cells = FigureFont.cells(of: "00", in: font)
+        for seconds in 10...59 {
+            #expect(FigureFont.cells(of: "\(seconds)", in: font) == cells, "\(seconds) is set differently")
+        }
+        // No digit is wider than its cell, and the colon keeps a width of its own.
+        for digit in 0...9 {
+            #expect(FigureFont.width(of: "\(digit)", in: font) <= cells[0])
+        }
+        #expect(FigureFont.cells(of: "1:30", in: font)[1] < cells[0])
     }
 
-    @Test func everyDigitIsAsWideAsEveryOther() {
-        let font = FigureFont.font(size: 100)
-        for digit in 0...9 {
-            #expect(abs(width("\(digit)", font) - width("0", font)) < 0.01, "\(digit) has a width of its own")
-        }
-        #expect(width("00", font) < width("00", .systemFont(ofSize: 100, weight: .black)), "the figures are not the narrow cut")
+    @Test func theFiguresAreTheNarrowCut() {
+        let wide = UIFont.systemFont(ofSize: 100, weight: .black)
+        #expect(FigureFont.width(of: "00", in: FigureFont.font(size: 100)) < FigureFont.width(of: "00", in: wide))
     }
 
     @Test func theSizeFillsTheRoomAndStaysInIt() {
-        for (text, room) in [("00", CGSize(width: 354, height: 420)), ("1:30", CGSize(width: 354, height: 420)),
-                             ("00", CGSize(width: 380, height: 150)), ("100:00", CGSize(width: 330, height: 400))] {
-            let font = FigureFont.font(size: FigureFont.size(fitting: text, in: room))
-            let used = max(width(text, font) / room.width, font.capHeight / room.height)
+        for (text, steady, room) in [("00", true, CGSize(width: 354, height: 420)), ("1:30", true, CGSize(width: 354, height: 420)),
+                                     ("00", true, CGSize(width: 380, height: 150)), ("100:00", false, CGSize(width: 330, height: 400))] {
+            let font = FigureFont.font(size: FigureFont.size(fitting: text, steady: steady, in: room))
+            let width = steady ? FigureFont.cells(of: text, in: font).reduce(0, +) : FigureFont.width(of: text, in: font)
+            let used = max(width / room.width, font.capHeight / room.height)
             #expect(used <= 1 && used > 0.9, "\(text) in \(room) uses \(used) of it")
         }
         #expect(FigureFont.size(fitting: "00", in: .zero) == 1)
