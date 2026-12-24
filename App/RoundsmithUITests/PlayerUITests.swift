@@ -123,8 +123,11 @@ final class PlayerUITests: XCTestCase {
         // The list of starter workouts.
         let week1 = app.buttons["workout.Week 1"]
         XCTAssertTrue(week1.waitForExistence(timeout: 30), "the starter list never appeared")
-        XCTAssertTrue(app.buttons["workout.Easy day"].exists, "Easy day is missing from the list")
         shoot(app, "01-templates")
+        XCTAssertTrue(scrollList(app, to: app.buttons["workout.Easy day"]), "Easy day is missing from the list")
+        app.swipeDown()
+        app.swipeDown()
+        XCTAssertTrue(wait(for: week1, toMatch: "isHittable == true"), "the list did not scroll back up")
 
         // Settings, from the list: everything is on, and the voice is the automatic one.
         app.buttons["list.settings"].tap()

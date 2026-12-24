@@ -285,8 +285,12 @@ struct BuilderViewModelTests {
         #expect(BuilderViewModel.exerciseLine(block) == "Squat, Lunge")
         // 6 x 30 + 5 x 90 = 630 s.
         #expect(BuilderViewModel.total(of: .repeating(block)) == "10:30")
+        #expect(BuilderViewModel.timingLine(block) == "30 s work, 90 s rest, 10:30 in all")
+        #expect(BuilderViewModel.spoken(.repeating(block)).hasSuffix(", 6 rounds \u{B7} 0:30 work \u{B7} 1:30 rest, 10:30"))
+        #expect(BuilderViewModel.spoken(.step(WorkoutStep(name: "Go", seconds: 65, kind: .warmUp))) == "Go, Warm-up, 1:05")
         let single = RepeatBlock(rounds: 1, workSeconds: 20, restSeconds: 0, exercises: [])
         #expect(BuilderViewModel.repeatLine(single) == "1 round · 0:20 work · no rest")
+        #expect(BuilderViewModel.timingLine(single) == "20 s work, no rest, 0:20 in all")
         #expect(BuilderViewModel.exerciseLine(single) == "No exercises yet")
         #expect(BuilderViewModel.total(of: .step(WorkoutStep(name: "Go", seconds: 65, kind: .work))) == "1:05")
     }

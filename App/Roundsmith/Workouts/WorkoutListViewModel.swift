@@ -94,10 +94,19 @@ final class WorkoutListViewModel {
 
     // MARK: Words
 
-    /// "24:30 · 31 steps" under a workout's name.
-    static func summary(of workout: Workout) -> String {
-        let steps = workout.stepCount
-        return "\(TimeText.clock(workout.totalSeconds)) · \(steps) \(steps == 1 ? "step" : "steps")"
+    /// The line under a workout's name: "6 rounds, 30 s work, 90 s rest" when its rounds are one repeat
+    /// block, otherwise how many steps it has.
+    static func detail(of plan: ExpandedWorkout) -> String {
+        let repeats = plan.outline.filter { plan.steps[$0.id].round != nil }
+        if repeats.count == 1, let rounds = repeats.first, let timing = rounds.detail {
+            return "\(rounds.title), \(timing)"
+        }
+        return stepCount(of: plan)
+    }
+
+    /// "31 steps"
+    static func stepCount(of plan: ExpandedWorkout) -> String {
+        "\(plan.steps.count) \(plan.steps.count == 1 ? "step" : "steps")"
     }
 
     /// The sentence a row shows in place of its time when its workout cannot be read.

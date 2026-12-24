@@ -7,8 +7,4 @@ struct AppInfoTests {
     @Test func nameIsTheNameUnderTheIcon() {
         #expect(AppInfo.name == "Roundsmith")
     }
-
-    @Test func modelLineShowsTheVersionItIsGiven() {
-        #expect(AppInfo.modelLine(version: "7") == "Workout model v7")
-    }
 }

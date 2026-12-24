@@ -71,6 +71,18 @@ enum ScreenPicture {
     }
 }
 
+extension XCTestCase {
+    /// Scrolls the workout list down until a row is on it, and says whether it came. The list builds its
+    /// rows as they come near the screen: one far below does not exist yet.
+    @MainActor
+    func scrollList(_ app: XCUIApplication, to row: XCUIElement) -> Bool {
+        for _ in 0..<5 where !row.exists {
+            app.swipeUp()
+        }
+        return row.waitForExistence(timeout: 5)
+    }
+}
+
 /// What the workout list, quick generate and builder UI tests share. Every launch gets its own store in
 /// memory (seeded with the starter workouts, or empty) and silent test audio, so no test sees what
 /// another left behind.
@@ -227,20 +239,20 @@ class RoundsmithUITestCase: XCTestCase {
         upper.frame.minY < lower.frame.minY
     }
 
-    /// "+" on the list, then one entry of its menu ("New workout" or "Quick generate").
+    /// "New workout" on the list, then one entry of its menu ("Step by step" or "Quick generate").
     @MainActor
     func addWorkout(_ app: XCUIApplication, entry: String) {
         let add = app.buttons["list.add"]
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "the list has no + button")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the list has no New workout button")
         add.tap()
         let item = app.buttons[entry]
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "the + menu has no \(entry)")
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "the New workout menu has no \(entry)")
         item.tap()
     }
 
     /// Launches with no workouts and opens the builder ("empty.new") or the quick generate form
     /// ("empty.quick") from the empty list's own buttons. Tests that do not need the starter workouts
-    /// start here: the "+" menu keeps the app from reporting idle, and each use of it costs a test two
+    /// start here: that menu keeps the app from reporting idle, and each use of it costs a test two
     /// minutes of waiting.
     @MainActor
     func launchEmpty(opening button: String) -> XCUIApplication {

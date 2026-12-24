@@ -93,11 +93,12 @@ struct BigNumber: View {
 struct BlockButtonStyle: ButtonStyle {
     let fill: Color
     let ink: Color
+    var corner: CGFloat = 26
 
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         configuration.label
             .foregroundStyle(ink)
             .background(fill, in: shape)

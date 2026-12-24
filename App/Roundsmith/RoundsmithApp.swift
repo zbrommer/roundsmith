@@ -9,14 +9,17 @@ struct RoundsmithApp: App {
 
     var body: some Scene {
         WindowGroup {
-            switch root.state {
-            case .ready(let list):
-                WorkoutListView(model: list, services: root.services)
-            case .failed(let title, let detail):
-                StoreErrorView(title: title, detail: detail) {
-                    root.retry()
+            Group {
+                switch root.state {
+                case .ready(let list):
+                    WorkoutListView(model: list, services: root.services)
+                case .failed(let title, let detail):
+                    StoreErrorView(title: title, detail: detail) {
+                        root.retry()
+                    }
                 }
             }
+            .tint(Theme.text.color)
         }
         // A store that did not open is tried again each time the app comes to the front: the first try
         // may have run before the phone was unlocked, when the file could not be read yet.

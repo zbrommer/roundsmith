@@ -1,28 +1,6 @@
 import SwiftUI
 import WorkoutCore
 
-/// The bar pinned to the bottom of an editor: what the block is now and what is wrong with it (after a
-/// refused save).
-private struct EditorBar: View {
-    let summary: String
-    let messages: [String]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(summary)
-                .font(.subheadline)
-                .monospacedDigit()
-                .accessibilityIdentifier("editor.summary")
-            ForEach(messages, id: \.self) { message in
-                IssueLabel(message: message, id: "editor.issue")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(.bar)
-    }
-}
-
 /// One step: name, kind, time and an optional tip. Every change goes into the builder's draft at once;
 /// going back keeps it, and only the builder's Save writes anything.
 struct StepEditorView: View {
@@ -30,8 +8,9 @@ struct StepEditorView: View {
     let id: UUID
 
     @State private var form: StepForm
-    @State private var openWheel: String?
+    @State private var keptMinutes: Int?
     @FocusState private var focus: Field?
+    @Environment(\.verticalSizeClass) private var heightClass
 
     nonisolated enum Field: Hashable {
         case name, tip
@@ -44,63 +23,106 @@ struct StepEditorView: View {
     }
 
     var body: some View {
-        WheelForm(open: openWheel) {
-            Section {
-                TextField(form.kind.defaultName, text: $form.name)
-                    .submitLabel(.done)
-                    .focused($focus, equals: .name)
-                    .accessibilityLabel("Step name")
-                    .accessibilityIdentifier("step.name")
-            } header: {
-                Text("Name")
-            } footer: {
-                Text("Left empty, the step is called \(form.kind.defaultName).")
-            }
-            Section("Kind") {
-                Picker("Kind", selection: $form.kind) {
-                    ForEach(StepKind.allCases, id: \.self) { kind in
-                        Text(BuilderViewModel.word(for: kind)).tag(kind)
-                    }
+        VStack(spacing: 0) {
+            header
+            WheelForm(open: nil) {
+                TimeWheels(seconds: $form.seconds, keptMinutes: $keptMinutes, id: "step.time.wheel")
+                    .plainRow()
+                kinds
+                    .plainRow()
+                ForEach(model.messages(for: id), id: \.self) { message in
+                    IssueLabel(message: message, id: "editor.issue")
+                        .plainRow()
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("step.kind")
+                NamedField(title: "Name") {
+                    // Left empty, the step is called by its kind: that is what the empty field shows.
+                    TextField(form.kind.defaultName, text: $form.name)
+                        .submitLabel(.done)
+                        .focused($focus, equals: .name)
+                        .accessibilityLabel("Step name")
+                        .accessibilityIdentifier("step.name")
+                }
+                .plainRow(top: 10)
+                NamedField(title: "Tip, shown while it runs") {
+                    TextField("Optional", text: $form.tip)
+                        .submitLabel(.done)
+                        .focused($focus, equals: .tip)
+                        .accessibilityLabel("Tip, shown while the step runs")
+                        .accessibilityIdentifier("step.tip")
+                }
+                .plainRow(top: 10, bottom: 16)
             }
-            Section {
-                TimeRow(title: "Time", seconds: $form.seconds, id: "step.time", open: $openWheel)
-            } footer: {
-                Text("Tap the row to set the time with the wheels.")
-            }
-            Section {
-                TextField("Optional", text: $form.tip)
-                    .submitLabel(.done)
-                    .focused($focus, equals: .tip)
-                    .accessibilityLabel("Tip")
-                    .accessibilityIdentifier("step.tip")
-            } header: {
-                Text("Tip")
-            } footer: {
-                Text("A short reminder shown on screen while the step runs.")
-            }
+            .scrollDismissesKeyboard(.immediately)
         }
-        .scrollDismissesKeyboard(.immediately)
+        .background(Theme.ground.color)
         .navigationTitle("Step")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            EditorBar(summary: summary, messages: model.messages(for: id))
-        }
+        // The step's colour goes up behind the bar, so the bar's own words are dark in dark mode too.
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.light, for: .navigationBar)
         .onChange(of: form) { _, changed in
             model.update(id, to: .step(changed.step))
         }
-        .onChange(of: focus) { _, field in
-            if field != nil {
-                openWheel = nil
+    }
+
+    /// The step's time on its colour. Low while the keyboard is up or the phone is on its side: the field
+    /// being typed in needs the room.
+    private var header: some View {
+        BigNumber(text: TimeText.clock(form.step.seconds), spoken: summary, id: "step.summary", steady: true)
+            .foregroundStyle(StepPalette.ink.color)
+            .frame(height: focus != nil || heightClass == .compact ? 48 : 130)
+            .padding(.horizontal, 24)
+            .padding(.top, 4)
+            .padding(.bottom, 20)
+            .background(StepPalette.color(for: form.kind).ignoresSafeArea(edges: [.top, .horizontal]))
+    }
+
+    /// The four kinds, two by two. The chosen one has its colour, a border and a checkmark.
+    private var kinds: some View {
+        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            GridRow {
+                kindButton(.warmUp)
+                kindButton(.work)
+            }
+            GridRow {
+                kindButton(.rest)
+                kindButton(.coolDown)
             }
         }
-        .onChange(of: openWheel) { _, wheel in
-            if wheel != nil {
-                focus = nil
+    }
+
+    private func kindButton(_ kind: StepKind) -> some View {
+        let chosen = form.kind == kind
+        return Button {
+            form.kind = kind
+        } label: {
+            HStack(spacing: 10) {
+                if chosen {
+                    Image(systemName: "checkmark")
+                } else {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(StepPalette.color(for: kind))
+                        .frame(width: 14, height: 14)
+                }
+                Text(BuilderViewModel.word(for: kind))
+            }
+            .font(.headline)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .overlay {
+                if chosen {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(Theme.text.color, lineWidth: 3)
+                }
             }
         }
+        .buttonStyle(BlockButtonStyle(fill: chosen ? StepPalette.color(for: kind) : Theme.surface.color,
+                                      ink: chosen ? StepPalette.ink.color : Theme.text.color, corner: 18))
+        .accessibilityLabel(BuilderViewModel.word(for: kind))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("step.kind.\(kind.rawValue)")
     }
 
     /// "WORK · Plank · 0:45"
@@ -132,30 +154,25 @@ struct RepeatEditorView: View {
 
     var body: some View {
         WheelForm(open: openWheel) {
-            Section {
-                RoundsRow(rounds: $form.rounds, exerciseCount: form.exercises.names.count, id: "repeat.rounds", open: $openWheel)
-                TimeRow(title: "Work", seconds: $form.workSeconds, id: "repeat.work", open: $openWheel)
-                TimeRow(title: "Rest", seconds: $form.restSeconds, id: "repeat.rest", zeroText: "No rest", open: $openWheel)
-            } header: {
-                Text("Timing")
-            } footer: {
-                Text("Tap a row to set it with the wheel.")
-            }
-            Section {
-                ExerciseRows(list: $form.exercises, focus: $focus, field: { Field.exercise($0) }, id: "repeat")
-            } header: {
-                Text("Exercises")
-            } footer: {
-                Text("Drag the handles to change the order. Round 1 uses the first exercise, round 2 the second; the list starts over when it runs out. One exercise means the same one every round.")
-            }
+            RoundTiles(work: $form.workSeconds, rest: $form.restSeconds, rounds: $form.rounds,
+                       exerciseCount: form.exercises.names.count, id: "repeat", open: $openWheel)
+            ExerciseRows(list: $form.exercises, focus: $focus, field: { Field.exercise($0) }, id: "repeat")
         }
         // Always in edit mode, which is what puts a drag handle on every exercise row.
         .environment(\.editMode, .constant(.active))
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Repeat block")
         .navigationBarTitleDisplayMode(.inline)
-        .safeAreaInset(edge: .bottom) {
-            EditorBar(summary: summary, messages: model.messages(for: id))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                TotalLine(words: "\(form.block.rounds) \(form.block.rounds == 1 ? "round" : "rounds")",
+                          plan: Workout(name: "", blocks: [.repeating(form.block)]).expanded(),
+                          spoken: summary, id: "editor.summary")
+                ForEach(model.messages(for: id), id: \.self) { message in
+                    IssueLabel(message: message, id: "editor.issue")
+                }
+            }
+            .pinnedBar()
         }
         .onChange(of: form) { _, changed in
             model.update(id, to: .repeating(changed.block))

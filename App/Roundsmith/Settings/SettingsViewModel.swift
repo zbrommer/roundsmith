@@ -14,7 +14,6 @@ final class SettingsViewModel {
     static let beepsOnlyNote = "A beep marks each step. The last three seconds are beeped too."
     static let voiceOnlyNote = "Step names are spoken. The last three seconds and the finish make no sound."
     static let bothNote = "Step names are spoken, and beeps count down the last three seconds."
-    static let hapticsNote = "A tap on each of the last three seconds and at each step, while the screen is on."
     static let missingVoiceTitle = "Voice no longer on this phone"
     static let missingVoiceNote = "The voice you chose is not on this phone any more. The phone's own voice speaks until you choose another."
     static let unlistedVoiceNote = "Chosen earlier, not in the lists below"
