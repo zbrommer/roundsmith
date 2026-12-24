@@ -287,20 +287,28 @@ final class WorkoutsUITests: RoundsmithUITestCase {
     /// The screens around the player with the phone in dark, for the pictures: every other test runs in light.
     @MainActor
     func testTheScreensInDark() throws {
-        XCUIDevice.shared.appearance = .dark
+        // The next test starts in light, whatever happens in this one.
+        addTeardownBlock {
+            await MainActor.run {
+                XCUIDevice.shared.appearance = .light
+            }
+        }
         let app = launch()
         let week1 = app.buttons["workout.Week 1"]
         XCTAssertTrue(week1.waitForExistence(timeout: 30), "the workout list never appeared")
+        XCTAssertTrue(turnDark(), "the workout list did not turn dark with the phone")
         shoot(app, "60-dark-list")
 
         app.buttons["list.settings"].tap()
         XCTAssertTrue(app.switches["settings.voice"].waitForExistence(timeout: 10), "Settings never opened")
+        assertDark("Settings")
         shoot(app, "61-dark-settings")
         app.buttons["settings.done"].tap()
         XCTAssertTrue(wait(for: week1, toMatch: "isHittable == true"), "Done did not return to the list")
 
         week1.tap()
         XCTAssertTrue(app.buttons["player.start"].waitForExistence(timeout: 10), "the player never opened")
+        assertDark("the start screen")
         shoot(app, "62-dark-ready")
         app.buttons["player.close"].tap()
         XCTAssertTrue(wait(for: week1, toMatch: "isHittable == true"), "the list did not come back")
@@ -311,17 +319,39 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         edit.tap()
         let block = app.buttons["block.0"]
         XCTAssertTrue(block.waitForExistence(timeout: 10), "the builder never opened")
+        assertDark("the builder")
         shoot(app, "63-dark-builder")
         block.tap()
         XCTAssertTrue(app.staticTexts["step.summary"].waitForExistence(timeout: 10), "the step editor never opened")
         shoot(app, "64-dark-step-editor")
     }
 
-    /// The next test starts in light, whatever happened in this one.
-    override func tearDown() async throws {
-        await MainActor.run {
+    /// Turns the phone dark and says whether the screen followed. The Simulator can drop a change asked for
+    /// while it is still busy, so it is asked again until the picture itself is dark.
+    @MainActor
+    private func turnDark() -> Bool {
+        for _ in 0..<4 {
+            XCUIDevice.shared.appearance = .dark
+            if waitForDark(seconds: 6) { return true }
             XCUIDevice.shared.appearance = .light
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
         }
+        return false
+    }
+
+    @MainActor
+    private func waitForDark(seconds: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            if let light = ScreenPicture.lightness(XCUIScreen.main.screenshot().image), light < 0.4 { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        } while Date() < end
+        return false
+    }
+
+    @MainActor
+    private func assertDark(_ screen: String) {
+        XCTAssertTrue(waitForDark(seconds: 5), "\(screen) is light with the phone in dark")
     }
 
     @MainActor

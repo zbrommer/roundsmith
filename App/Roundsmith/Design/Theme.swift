@@ -20,6 +20,9 @@ nonisolated enum Theme {
         }
     }
 
+    /// The space at the sides of these screens: the one the navigation bar gives its title and buttons.
+    static let margin: CGFloat = 16
+
     static let ground = Pair(light: StepPalette.white, dark: StepPalette.RGB(0x14181C))
     static let text = Pair(light: StepPalette.ink, dark: StepPalette.RGB(0xF5F3F0))
     /// The second line of a row, and notes.
@@ -39,7 +42,7 @@ nonisolated enum Theme {
 extension View {
     /// A row of a plain list on the app's ground: the margins every screen shares, and no line under it.
     func plainRow(top: CGFloat = 6, bottom: CGFloat = 6, line: Bool = false) -> some View {
-        listRowInsets(EdgeInsets(top: top, leading: 24, bottom: bottom, trailing: 24))
+        listRowInsets(EdgeInsets(top: top, leading: Theme.margin, bottom: bottom, trailing: Theme.margin))
             .listRowSeparator(line ? .visible : .hidden)
             .listRowSeparatorTint(Theme.line.color)
             .listRowBackground(Theme.ground.color)

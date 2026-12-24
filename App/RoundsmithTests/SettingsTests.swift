@@ -1,3 +1,4 @@
+import CoreText
 import Foundation
 import Testing
 import UIKit
@@ -297,6 +298,26 @@ struct PaletteContrastTests {
         }
     }
 
+    @Test func theRunningStepStandsOutInTheStrip() {
+        func contrast(of ink: StepPalette.RGB, on ground: StepPalette.RGB) -> Double {
+            let share = WorkoutStrip.Progress.toCome
+            let next = StepPalette.RGB(red: ink.red * share + ground.red * (1 - share),
+                                       green: ink.green * share + ground.green * (1 - share),
+                                       blue: ink.blue * share + ground.blue * (1 - share))
+            return ink.contrast(with: next)
+        }
+        for kind in StepKind.allCases {
+            for ground in [StepPalette.rgb(for: kind), StepPalette.pale(for: kind)] {
+                #expect(contrast(of: StepPalette.ink, on: ground) >= 3, "the strip on \(kind)")
+            }
+        }
+        for ground in [StepPalette.ink, StepPalette.pausedLevel] {
+            #expect(contrast(of: StepPalette.white, on: ground) >= 3, "the strip on the paused screen")
+        }
+        // What is done is fainter than what is to come.
+        #expect(WorkoutStrip.Progress.done < WorkoutStrip.Progress.toCome / 2)
+    }
+
     @Test func theContrastOfKnownColoursIsRight() {
         #expect(abs(StepPalette.RGB(0x000000).contrast(with: StepPalette.white) - 21) < 0.001)
         #expect(abs(StepPalette.white.contrast(with: StepPalette.white) - 1) < 0.001)
@@ -349,6 +370,19 @@ struct BigNumberTests {
             #expect(FigureFont.width(of: "\(digit)", in: font) <= cells[0])
         }
         #expect(FigureFont.cells(of: "1:30", in: font)[1] < cells[0])
+    }
+
+    /// The figures are drawn, not worked out again: the ink of a digit has to end up in the middle of the
+    /// line box moved by `nudge`.
+    @Test func theFiguresSitInTheMiddle() throws {
+        let font = FigureFont.font(size: 200)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "1", attributes: [.font: font]))
+        let drawn = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        #expect(drawn.height > 100)
+        // Down from the top of the line box: the baseline is at the ascender, the digit stands on it.
+        let middleOfDigit = font.ascender - drawn.midY
+        let middleOfBox = (font.ascender - font.descender) / 2
+        #expect(abs(middleOfDigit + FigureFont.nudge(for: font) - middleOfBox) < 4)
     }
 
     @Test func theFiguresAreTheNarrowCut() {

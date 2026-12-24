@@ -264,7 +264,8 @@ struct WorkoutListView: View {
                     .foregroundStyle(Theme.quiet.color)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(24)
+            .padding(.horizontal, Theme.margin)
+            .padding(.vertical, 24)
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
@@ -295,7 +296,7 @@ struct WorkoutListView: View {
                 }
                 .buttonStyle(BlockButtonStyle.quiet)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, Theme.margin)
             .padding(.bottom, 8)
         }
     }
@@ -425,7 +426,8 @@ struct StoreErrorView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
+            .padding(.horizontal, Theme.margin)
+            .padding(.vertical, 24)
         }
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
@@ -437,7 +439,7 @@ struct StoreErrorView: View {
             }
             .buttonStyle(BlockButtonStyle.main)
             .accessibilityIdentifier("storeError.retry")
-            .padding(.horizontal, 24)
+            .padding(.horizontal, Theme.margin)
             .padding(.bottom, 8)
         }
     }

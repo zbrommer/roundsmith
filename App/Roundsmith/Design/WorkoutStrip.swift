@@ -9,6 +9,11 @@ struct WorkoutStrip: View {
         /// The index of the step that is running.
         let current: Int
         let ink: Color
+
+        /// How much of the ink the other steps get. The running step has to stand out from the ones still to
+        /// come, 3 to 1, on every colour the strip is drawn on.
+        nonisolated static let done = 0.15
+        nonisolated static let toCome = 0.36
     }
 
     let steps: [TimedStep]
@@ -29,6 +34,6 @@ struct WorkoutStrip: View {
     private func color(of step: TimedStep) -> Color {
         guard let progress else { return StepPalette.color(for: step.kind) }
         if step.index == progress.current { return progress.ink }
-        return progress.ink.opacity(step.index < progress.current ? 0.22 : 0.5)
+        return progress.ink.opacity(step.index < progress.current ? Progress.done : Progress.toCome)
     }
 }

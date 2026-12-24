@@ -177,7 +177,7 @@ struct TotalLine: View {
 extension View {
     /// The bar pinned to the bottom of a form, on top of the keyboard when it is up.
     func pinnedBar() -> some View {
-        padding(.horizontal, 24)
+        padding(.horizontal, Theme.margin)
             .padding(.top, 10)
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity)

@@ -52,6 +52,23 @@ enum ScreenPicture {
         }
     }
 
+    /// How light the picture is over all, from 0 (black) to 1 (white).
+    static func lightness(_ image: UIImage) -> Double? {
+        let side = 16
+        guard let pixels = image.cgImage,
+              let canvas = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                     space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        canvas.draw(pixels, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let data = canvas.data else { return nil }
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        var sum = 0
+        for index in stride(from: 0, to: side * side * 4, by: 4) {
+            sum += Int(bytes[index]) + Int(bytes[index + 1]) + Int(bytes[index + 2])
+        }
+        return Double(sum) / Double(side * side * 3 * 255)
+    }
+
     /// True when the last tenth of the picture's width is black from top to bottom.
     static func farEdgeIsBlack(_ image: UIImage) -> Bool {
         guard let pixels = image.cgImage else { return false }
