@@ -212,17 +212,8 @@ private struct PlanPartRow: View {
                 .frame(width: 14, height: 14)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(part.title)
-                        .font(.headline)
-                    if let isOpen {
-                        Image(systemName: "chevron.down")
-                            .font(.footnote.weight(.bold))
-                            .foregroundStyle(Theme.quiet.color)
-                            .rotationEffect(.degrees(isOpen ? 180 : 0))
-                            .accessibilityHidden(true)
-                    }
-                }
+                Text(part.title)
+                    .font(.headline)
                 if let detail = part.detail {
                     Text(detail)
                         .font(.subheadline)
@@ -231,11 +222,21 @@ private struct PlanPartRow: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(TimeText.clock(part.seconds))
-                .font(.title3.weight(.bold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .layoutPriority(1)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(TimeText.clock(part.seconds))
+                    .font(.title3.weight(.bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                // Under the time, not beside the title: at large text sizes the title needs its whole line.
+                if let isOpen {
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(Theme.quiet.color)
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+            }
+            .layoutPriority(1)
         }
         .padding(.vertical, 12)
     }
