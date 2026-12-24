@@ -548,6 +548,7 @@ private struct PlayerFinishedView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 24)
+        .padding(.top, 16)
         .padding(.bottom, 8)
         .foregroundStyle(StepPalette.white.color)
         .background(StepPalette.ink.color.ignoresSafeArea())
