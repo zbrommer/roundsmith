@@ -73,6 +73,17 @@ final class PlayerUITests: XCTestCase {
         }
     }
 
+    /// These buttons can be tapped and no edge of them is off the screen.
+    @MainActor
+    private func assertWhole(_ app: XCUIApplication, _ buttons: [String], _ moment: String) {
+        let window = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+        for id in buttons {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.isHittable, "\(moment): \(id) cannot be tapped")
+            XCTAssertTrue(window.contains(button.frame), "\(moment): \(id) is cut off by the screen: \(button.frame) in \(window)")
+        }
+    }
+
     @MainActor
     private func wait(for element: XCUIElement, toMatch format: String, _ argument: String = "", timeout: TimeInterval = 10) -> Bool {
         let predicate = NSPredicate(format: format, argument)
@@ -257,8 +268,29 @@ final class PlayerUITests: XCTestCase {
         let keepGoing = app.buttons["Keep going"]
         XCTAssertTrue(keepGoing.exists, "the question shows no way to keep going")
         shoot(app, "08-end-workout")
-        // `tearDown` turns the phone upright again.
         confirm.tap()
         XCTAssertTrue(workout.waitForExistence(timeout: 10), "ending did not return to the list")
+
+        // Still on its side: the start screen and the finish screen keep their buttons on screen too.
+        // `tearDown` turns the phone upright again.
+        XCTAssertTrue(wait(for: workout, toMatch: "isHittable == true"), "the list cannot be used on its side")
+        workout.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "the player did not open a second time")
+        assertWhole(app, ["player.start", "player.close"], "large text, landscape, start screen")
+        shoot(app, "53-ready-landscape-large-text")
+        start.tap()
+        let skip = app.buttons["player.skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 5), "the controls never appeared")
+        let done = app.buttons["player.done"]
+        var presses = 0
+        while !done.exists, presses < 25 {
+            skip.tap()
+            presses += 1
+        }
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "the workout never finished")
+        assertWhole(app, ["player.done"], "large text, landscape, finish screen")
+        shoot(app, "54-finished-landscape-large-text")
+        done.tap()
+        XCTAssertTrue(workout.waitForExistence(timeout: 10), "Back to workouts did not return to the list")
     }
 }

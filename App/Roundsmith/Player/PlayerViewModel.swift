@@ -112,10 +112,12 @@ final class PlayerViewModel {
     }
 
     /// How much of the current step is left at this moment, from 1 to 0. Read from the engine and the
-    /// clock, not from `state`, so a view that draws more often than `tick()` runs still moves evenly.
+    /// clock, not from `state`, so a view that draws more often than `tick()` runs still moves evenly. It is
+    /// 0 when the step in `state` is over and the next tick has not shown the new one yet: the new step's
+    /// full level must not appear in the old step's colour.
     func stepFraction() -> Double {
         let now = engine.state(at: clock.now)
-        guard let step = now.currentStep, step.seconds > 0 else { return 0 }
+        guard let step = now.currentStep, step.seconds > 0, step.index == state.currentStep?.index else { return 0 }
         return min(max(now.stepRemaining / Double(step.seconds), 0), 1)
     }
 

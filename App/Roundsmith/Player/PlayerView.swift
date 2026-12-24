@@ -100,10 +100,10 @@ private struct PlayerReadyView: View {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 16) {
                                 title
+                                SoundLines(model: model)
                                 parts
                             }
                         }
-                        SoundLines(model: model)
                         start
                     }
                     .frame(maxWidth: .infinity)
@@ -119,11 +119,13 @@ private struct PlayerReadyView: View {
                                 .frame(height: 130)
                             WorkoutStrip(steps: model.plan.steps)
                                 .frame(height: 36)
+                            // In here, not above Start: at the largest text sizes these lines are tall, and
+                            // Start and the close button must stay on screen.
+                            SoundLines(model: model)
                             parts
                         }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    SoundLines(model: model)
                     start
                 }
                 .padding(.bottom, 8)
@@ -532,7 +534,7 @@ private struct PlayerFinishedView: View {
         VStack(alignment: .leading, spacing: 24) {
             // As large as the width allows, and never so tall that the lines under it have no room.
             BigNumber(text: "Done", alignment: .leading)
-                .frame(maxHeight: 190)
+                .frame(minHeight: 60, maxHeight: 190)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits([.isStaticText, .isHeader])
@@ -540,16 +542,11 @@ private struct PlayerFinishedView: View {
                 .accessibilityIdentifier("player.stepName")
             WorkoutStrip(steps: model.plan.steps)
                 .frame(height: 36)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(model.title)
-                    .font(.title2.weight(.bold))
-                    .accessibilityIdentifier("player.title")
-                Text("\(TimeText.clock(model.plan.totalSeconds)) workout")
-                    .font(.title3)
-                    .monospacedDigit()
-                SoundLines(model: model)
+            // A long name on a phone on its side has little room: then the words scroll, and the button stays.
+            ViewThatFits(in: .vertical) {
+                words
+                ScrollView { words }
             }
-            .fixedSize(horizontal: false, vertical: true)
             .frame(maxHeight: .infinity, alignment: .top)
             Button(action: done) {
                 WideLabel(title: "Back to workouts", systemImage: nil)
@@ -563,6 +560,20 @@ private struct PlayerFinishedView: View {
         .padding(.bottom, 8)
         .foregroundStyle(StepPalette.white.color)
         .background(StepPalette.ink.color.ignoresSafeArea())
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(model.title)
+                .font(.title2.weight(.bold))
+                .accessibilityIdentifier("player.title")
+            Text("\(TimeText.clock(model.plan.totalSeconds)) workout")
+                .font(.title3)
+                .monospacedDigit()
+            SoundLines(model: model)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
