@@ -308,6 +308,35 @@ struct PaletteContrastTests {
 }
 
 @MainActor
+struct ThemeContrastTests {
+    @Test func everyTextReadsInLightAndInDark() {
+        // Text on its ground, 4.5 to 1 each.
+        let pairs: [(String, Theme.Pair, Theme.Pair)] = [
+            ("text", Theme.text, Theme.ground), ("text on a field", Theme.text, Theme.surface),
+            ("quiet", Theme.quiet, Theme.ground), ("quiet on a field", Theme.quiet, Theme.surface),
+            ("main button", Theme.buttonText, Theme.button),
+            ("rounds tile", Theme.Pair(light: StepPalette.white, dark: StepPalette.white), Theme.slate),
+        ]
+        for (name, text, ground) in pairs {
+            #expect(text.light.contrast(with: ground.light) >= 4.5, "\(name), light")
+            #expect(text.dark.contrast(with: ground.dark) >= 4.5, "\(name), dark")
+        }
+        // A switch that is on, against the screen: 3 to 1 for a shape.
+        #expect(Theme.switchOn.light.contrast(with: Theme.ground.light) >= 3)
+        #expect(Theme.switchOn.dark.contrast(with: Theme.ground.dark) >= 3)
+    }
+
+    @Test func aColourFollowsThePhone() {
+        let colour = UIColor(Theme.ground.color)
+        var white: CGFloat = 0
+        colour.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).getWhite(&white, alpha: nil)
+        #expect(white > 0.99)
+        colour.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).getWhite(&white, alpha: nil)
+        #expect(white < 0.2)
+    }
+}
+
+@MainActor
 struct BigNumberTests {
     @Test func aCountdownKeepsEveryDigitInItsPlace() {
         let font = FigureFont.font(size: 100)

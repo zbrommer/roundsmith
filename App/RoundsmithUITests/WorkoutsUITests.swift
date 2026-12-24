@@ -165,7 +165,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
 
         starters.tap()
         XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 10), "the starter workouts were not added")
-        XCTAssertTrue(app.buttons["workout.Easy day"].exists, "Easy day was not added")
+        XCTAssertTrue(scrollList(app, to: app.buttons["workout.Easy day"]), "Easy day was not added")
     }
 
     // MARK: The keyboard and the wheels
@@ -276,12 +276,52 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         let title = text(app, containing: "Your workouts could not be read")
         XCTAssertTrue(title.waitForExistence(timeout: 30), "the could-not-be-read screen never appeared")
         XCTAssertFalse(text(app, containing: "No workouts yet").exists, "a list that could not be read is shown as empty")
-        XCTAssertFalse(app.buttons["list.add"].isEnabled, "a workout can be added to a list that could not be read")
+        XCTAssertFalse(app.buttons["list.add"].exists, "a workout can be added to a list that could not be read")
         shoot(app, "25-list-not-read")
 
         app.buttons["storeError.retry"].tap()
         XCTAssertTrue(app.buttons["workout.Week 1"].waitForExistence(timeout: 10), "Try again did not show the list")
         XCTAssertTrue(app.buttons["list.add"].isEnabled, "the list is back and a workout still cannot be added")
+    }
+
+    /// The screens around the player with the phone in dark, for the pictures: every other test runs in light.
+    @MainActor
+    func testTheScreensInDark() throws {
+        XCUIDevice.shared.appearance = .dark
+        let app = launch()
+        let week1 = app.buttons["workout.Week 1"]
+        XCTAssertTrue(week1.waitForExistence(timeout: 30), "the workout list never appeared")
+        shoot(app, "60-dark-list")
+
+        app.buttons["list.settings"].tap()
+        XCTAssertTrue(app.switches["settings.voice"].waitForExistence(timeout: 10), "Settings never opened")
+        shoot(app, "61-dark-settings")
+        app.buttons["settings.done"].tap()
+        XCTAssertTrue(wait(for: week1, toMatch: "isHittable == true"), "Done did not return to the list")
+
+        week1.tap()
+        XCTAssertTrue(app.buttons["player.start"].waitForExistence(timeout: 10), "the player never opened")
+        shoot(app, "62-dark-ready")
+        app.buttons["player.close"].tap()
+        XCTAssertTrue(wait(for: week1, toMatch: "isHittable == true"), "the list did not come back")
+
+        app.buttons["workout.menu.Week 1"].tap()
+        let edit = app.buttons["Edit workout"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), "the row menu has no Edit workout")
+        edit.tap()
+        let block = app.buttons["block.0"]
+        XCTAssertTrue(block.waitForExistence(timeout: 10), "the builder never opened")
+        shoot(app, "63-dark-builder")
+        block.tap()
+        XCTAssertTrue(app.staticTexts["step.summary"].waitForExistence(timeout: 10), "the step editor never opened")
+        shoot(app, "64-dark-step-editor")
+    }
+
+    /// The next test starts in light, whatever happened in this one.
+    override func tearDown() async throws {
+        await MainActor.run {
+            XCUIDevice.shared.appearance = .light
+        }
     }
 
     @MainActor

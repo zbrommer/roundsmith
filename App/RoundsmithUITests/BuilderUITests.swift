@@ -25,7 +25,7 @@ final class BuilderUITests: RoundsmithUITestCase {
     @MainActor
     func testAWorkoutIsBuiltFromScratchSavedAndRun() throws {
         let (app, week1) = openList()
-        addWorkout(app, entry: "New workout")
+        addWorkout(app, entry: "Step by step")
         let name = app.textFields["builder.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 10), "the builder never opened")
         let total = app.staticTexts["builder.total"]
@@ -37,26 +37,26 @@ final class BuilderUITests: RoundsmithUITestCase {
         app.typeText("Morning")
         closeKeyboard(app)
 
-        // A warm-up step of 10 seconds with a tip. The time is set with the wheels, as in the quick
-        // generate form.
+        // A warm-up step of 10 seconds with a tip. The time is set with wheels that are always there.
         app.buttons["builder.addStep"].tap()
-        let time = app.buttons["step.time"]
-        XCTAssertTrue(time.waitForExistence(timeout: 10), "Add step did not open the step editor")
-        XCTAssertEqual(time.label, "Time, 30 sec")
-        let summary = app.staticTexts["editor.summary"]
-        XCTAssertEqual(summary.label, "WORK · Work · 0:30")
-        app.segmentedControls.firstMatch.buttons["Warm-up"].tap()
-        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "WARM-UP · Warm-up · 0:30"),
-                      "the kind did not change the step: \(summary.label)")
+        let step = app.staticTexts["step.summary"]
+        XCTAssertTrue(step.waitForExistence(timeout: 10), "Add step did not open the step editor")
+        XCTAssertEqual(step.label, "WORK · Work · 0:30")
+        XCTAssertTrue(app.buttons["step.kind.work"].isSelected, "the step's kind is not marked")
+        app.buttons["step.kind.warmUp"].tap()
+        XCTAssertTrue(wait(for: step, toMatch: "label == %@", "WARM-UP · Warm-up · 0:30"),
+                      "the kind did not change the step: \(step.label)")
+        XCTAssertFalse(app.buttons["step.kind.work"].isSelected, "two kinds are marked")
         setWheel(app, "step.time", [(1, "10 sec")])
-        XCTAssertTrue(wait(for: time, toMatch: "label == %@", "Time, 10 sec"), "the Time row did not follow its wheel: \(time.label)")
-        shoot(app, "31-step-wheel-open")
+        XCTAssertTrue(wait(for: step, toMatch: "label == %@", "WARM-UP · Warm-up · 0:10"), "the time did not follow its wheel: \(step.label)")
+        shoot(app, "31-step-wheel")
         let tip = app.textFields["step.tip"]
+        reveal(app, tip)
         tip.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the tip did not take the keyboard")
+        shoot(app, "31-step-keyboard")
         app.typeText("Easy pace")
         closeKeyboard(app)
-        XCTAssertTrue(wait(for: summary, toMatch: "label == %@", "WARM-UP · Warm-up · 0:10"),
-                      "the editor does not show what was typed: \(summary.label)")
         shoot(app, "31-step-editor")
         goBack(app, from: "Step")
 
@@ -66,6 +66,7 @@ final class BuilderUITests: RoundsmithUITestCase {
 
         // A repeat block: 5 s work, 5 s rest, two exercises, one round each.
         app.buttons["builder.addRepeat"].tap()
+        let summary = app.staticTexts["editor.summary"]
         let work = app.buttons["repeat.work"]
         XCTAssertTrue(work.waitForExistence(timeout: 10), "Add repeat block did not open its editor")
         setWheel(app, "repeat.work", [(1, "5 sec")])

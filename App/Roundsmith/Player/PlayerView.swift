@@ -132,7 +132,8 @@ private struct PlayerReadyView: View {
             }
         }
         .padding(.horizontal, 24)
-        .background(Color(uiColor: .systemBackground))
+        .foregroundStyle(Theme.text.color)
+        .background(Theme.ground.color)
     }
 
     private var closeRow: some View {
@@ -167,9 +168,9 @@ private struct PlayerReadyView: View {
         Button {
             model.start()
         } label: {
-            WideLabel(title: model.isReady ? "Start" : "Getting ready", systemImage: model.isReady ? "play.fill" : nil)
+            WideLabel(title: model.isReady ? "Start" : "Getting ready", systemImage: model.isReady ? "play.fill" : nil, large: true)
         }
-        .buttonStyle(BlockButtonStyle(fill: StepPalette.color(for: .work), ink: StepPalette.ink.color))
+        .buttonStyle(BlockButtonStyle.go)
         .disabled(!model.isReady)
         .accessibilityIdentifier("player.start")
     }
@@ -190,7 +191,7 @@ private struct PlanPartRow: View {
                 if let detail = part.detail {
                     Text(detail)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.quiet.color)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -351,7 +352,7 @@ private struct PlayerRunningView: View {
                     model.resume()
                 }
             } label: {
-                WideLabel(title: paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
+                WideLabel(title: paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill", large: true)
             }
             .buttonStyle(BlockButtonStyle(fill: paused ? StepPalette.color(for: kind) : ink,
                                           ink: paused ? StepPalette.ink.color : StepPalette.white.color))
@@ -366,7 +367,7 @@ private struct PlayerRunningView: View {
                 .font(.title)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 76)
-                .frame(minHeight: WideLabel.height)
+                .frame(minHeight: WideLabel.playerHeight)
         }
         .buttonStyle(BlockButtonStyle(fill: ink.opacity(0.14), ink: ink))
         .accessibilityLabel(title)
@@ -539,7 +540,7 @@ private struct PlayerFinishedView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
             Button(action: done) {
-                WideLabel(title: "Back to workouts", systemImage: nil)
+                WideLabel(title: "Back to workouts", large: true)
             }
             .buttonStyle(BlockButtonStyle(fill: StepPalette.white.color, ink: StepPalette.ink.color))
             .accessibilityIdentifier("player.done")
@@ -596,30 +597,6 @@ private struct SoundLines: View {
                 .accessibilityIdentifier("player.voice")
         }
         #endif
-    }
-}
-
-/// The label of a wide button: one line that shrinks before it is cut.
-private struct WideLabel: View {
-    static let height: CGFloat = 76
-
-    let title: String
-    let systemImage: String?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .accessibilityHidden(true)
-            }
-            Text(title)
-        }
-        .font(.title2.weight(.bold))
-        .lineLimit(1)
-        .minimumScaleFactor(0.5)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: Self.height)
     }
 }
 

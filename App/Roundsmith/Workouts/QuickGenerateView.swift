@@ -30,33 +30,24 @@ struct QuickGenerateView: View {
     var body: some View {
         NavigationStack {
             WheelForm(open: openWheel) {
-                Section("Name") {
+                NamedField(title: "Name") {
                     TextField("Workout name", text: $model.form.name)
                         .submitLabel(.done)
                         .focused($focus, equals: .name)
                         .accessibilityIdentifier("quick.name")
                 }
-                Section {
-                    ExerciseRows(list: $model.form.exercises, focus: $focus, field: { Field.exercise($0) }, id: "quick")
-                } header: {
-                    Text("Exercises")
-                } footer: {
-                    Text("Drag the handles to change the order. Round 1 uses the first exercise, round 2 the second; the list starts over when it runs out.")
-                }
-                Section {
-                    TimeRow(title: "Work", seconds: $model.form.workSeconds, id: "quick.work", open: $openWheel)
-                    TimeRow(title: "Rest", seconds: $model.form.restSeconds, id: "quick.rest", zeroText: "No rest", open: $openWheel)
-                    RoundsRow(rounds: $model.form.rounds, exerciseCount: model.form.exercises.names.count,
-                              id: "quick.rounds", open: $openWheel)
-                } header: {
-                    Text("Timing")
-                } footer: {
-                    Text("Tap a row to set it with the wheel.")
-                }
-                Section("Optional") {
-                    TimeRow(title: "Warm-up", seconds: $model.form.warmUpSeconds, id: "quick.warmUp", zeroText: "None", open: $openWheel)
-                    TimeRow(title: "Cool-down", seconds: $model.form.coolDownSeconds, id: "quick.coolDown", zeroText: "None", open: $openWheel)
-                }
+                .plainRow()
+                ExerciseRows(list: $model.form.exercises, focus: $focus, field: { Field.exercise($0) }, id: "quick")
+                PartHeading(title: "Timing")
+                    .plainRow(top: 18, bottom: 4)
+                RoundTiles(work: $model.form.workSeconds, rest: $model.form.restSeconds, rounds: $model.form.rounds,
+                           exerciseCount: model.form.exercises.names.count, id: "quick", open: $openWheel)
+                WheelTiles(tiles: [
+                    WheelTile(id: "quick.warmUp", title: "Warm-up", value: .time($model.form.warmUpSeconds, zeroText: "None"),
+                              ground: Theme.surface.color, ink: Theme.text.color, small: true),
+                    WheelTile(id: "quick.coolDown", title: "Cool-down", value: .time($model.form.coolDownSeconds, zeroText: "None"),
+                              ground: Theme.surface.color, ink: Theme.text.color, small: true),
+                ], open: $openWheel)
             }
             // Always in edit mode, which is what puts a drag handle on every exercise row.
             .environment(\.editMode, .constant(.active))
@@ -98,7 +89,7 @@ struct QuickGenerateView: View {
                     .accessibilityIdentifier("quick.editSteps")
                 }
             }
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 actionBar
             }
             // The builder's question, in the builder's words. An alert shows both answers.
@@ -131,35 +122,30 @@ struct QuickGenerateView: View {
     /// the keyboard. Nothing in it closes the keyboard: Return does, and so does dragging the form.
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(model.summary)
-                .font(.subheadline)
-                .monospacedDigit()
-                .accessibilityIdentifier("quick.summary")
+            TotalLine(words: "\(model.form.roundCount) \(model.form.roundCount == 1 ? "round" : "rounds")",
+                      plan: model.form.workout.expanded(), spoken: model.summary, id: "quick.summary")
             ForEach(model.messages, id: \.self) { message in
                 IssueLabel(message: message, id: "quick.issue")
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button {
                     save(start: false)
                 } label: {
-                    Text("Save")
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                    WideLabel(title: "Save")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(BlockButtonStyle(fill: Theme.surface.color, ink: Theme.text.color))
                 .accessibilityIdentifier("quick.save")
                 Button {
                     save(start: true)
                 } label: {
-                    Text("Save and start")
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                    WideLabel(title: "Save and start")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(BlockButtonStyle.go)
                 .accessibilityIdentifier("quick.saveAndStart")
             }
             .disabled(model.hasEnded)
         }
-        .padding()
-        .background(.bar)
+        .pinnedBar()
     }
 
     // MARK: Actions

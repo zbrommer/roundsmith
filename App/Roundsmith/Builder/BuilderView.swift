@@ -25,55 +25,65 @@ struct BuilderView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Name") {
-                    TextField("Workout name", text: $model.draft.name)
-                        .submitLabel(.done)
-                        .focused($nameFocused)
-                        .accessibilityIdentifier("builder.name")
+                VStack(alignment: .leading, spacing: 8) {
+                    NamedField(title: "Name") {
+                        TextField("Workout name", text: $model.draft.name)
+                            .submitLabel(.done)
+                            .focused($nameFocused)
+                            .accessibilityIdentifier("builder.name")
+                    }
                     ForEach(model.workoutMessages, id: \.self) { message in
                         IssueLabel(message: message, id: "builder.issue")
                     }
                 }
-                Section {
-                    ForEach(Array(model.draft.items.enumerated()), id: \.element.id) { index, item in
-                        row(item, at: index)
+                .plainRow()
+                HStack {
+                    PartHeading(title: "Steps")
+                    if model.draft.items.count > 1 || editMode.isEditing {
+                        Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
+                            withAnimation {
+                                editMode = editMode.isEditing ? .inactive : .active
+                            }
+                        }
+                        .font(.headline)
+                        .buttonStyle(.borderless)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("builder.reorder")
                     }
-                    .onMove { offsets, target in
-                        model.move(fromOffsets: offsets, toOffset: target)
-                    }
-                    .onDelete { offsets in
-                        model.deleteBlocks(atOffsets: offsets)
-                    }
+                }
+                .plainRow(top: 14, bottom: 0)
+                ForEach(Array(model.draft.items.enumerated()), id: \.element.id) { index, item in
+                    row(item, at: index)
+                        .plainRow(top: 8, bottom: 8)
+                }
+                .onMove { offsets, target in
+                    model.move(fromOffsets: offsets, toOffset: target)
+                }
+                .onDelete { offsets in
+                    model.deleteBlocks(atOffsets: offsets)
+                }
+                HStack(spacing: 10) {
                     Button {
                         openEditor(model.addStep())
                     } label: {
-                        Label("Add step", systemImage: "plus")
+                        WideLabel(title: "Step", systemImage: "plus")
                     }
+                    .accessibilityLabel("Add step")
                     .accessibilityIdentifier("builder.addStep")
                     Button {
                         openEditor(model.addRepeat())
                     } label: {
-                        Label("Add repeat block", systemImage: "repeat")
+                        WideLabel(title: "Repeat block", systemImage: "repeat")
                     }
+                    .accessibilityLabel("Add repeat block")
                     .accessibilityIdentifier("builder.addRepeat")
-                } header: {
-                    HStack {
-                        Text("Steps")
-                        Spacer()
-                        if model.draft.items.count > 1 || editMode.isEditing {
-                            Button(editMode.isEditing ? "Finish reordering" : "Reorder") {
-                                withAnimation {
-                                    editMode = editMode.isEditing ? .inactive : .active
-                                }
-                            }
-                            .font(.subheadline)
-                            .accessibilityIdentifier("builder.reorder")
-                        }
-                    }
-                } footer: {
-                    Text("A step is one timed thing. A repeat block is rounds of work and rest, with a different exercise each round if you like.")
                 }
+                .buttonStyle(BlockButtonStyle.quiet)
+                .plainRow(top: 10)
+                NoteText(text: "A repeat block is rounds of work and rest, with a different exercise each round if you like.")
+                    .plainRow(bottom: 16)
             }
+            .plainList()
             .environment(\.editMode, $editMode)
             .scrollDismissesKeyboard(.immediately)
             .navigationTitle(model.title)
@@ -97,7 +107,7 @@ struct BuilderView: View {
                     AccessibilityNotification.Announcement("\(line). Undo is at the bottom of the screen.").post()
                 }
             }
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 actionBar
             }
             // An alert, not a confirmation dialog: a dialog can be drawn as a popover that shows only the
@@ -131,6 +141,7 @@ struct BuilderView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     BlockSummary(block: item.block)
+                        .padding(.trailing, 4)
                     ForEach(model.messages(for: item.id), id: \.self) { message in
                         IssueLabel(message: message, id: "builder.issue")
                     }
@@ -139,6 +150,7 @@ struct BuilderView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel(([BuilderViewModel.spoken(item.block)] + model.messages(for: item.id)).joined(separator: ", "))
             .accessibilityIdentifier("block.\(index)")
             Menu {
                 Button {
@@ -172,10 +184,7 @@ struct BuilderView: View {
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                MoreLabel()
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("More for step \(index + 1)")
@@ -187,29 +196,25 @@ struct BuilderView: View {
     /// bottom, on top of the keyboard when it is up. Nothing in it closes the keyboard: Return does, and
     /// so does dragging the list.
     private var actionBar: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let plan = model.draft.workout.expanded()
+        return VStack(alignment: .leading, spacing: 12) {
             if let undo = model.undoLine {
                 undoBar(undo)
             }
-            Text(model.totalLine)
-                .font(.subheadline)
-                .monospacedDigit()
-                .accessibilityIdentifier("builder.total")
+            TotalLine(words: WorkoutListViewModel.stepCount(of: plan), plan: plan, spoken: model.totalLine, id: "builder.total")
             if let problems = model.problemLine {
                 IssueLabel(message: problems, id: "builder.problems")
             }
             Button {
                 save()
             } label: {
-                Text("Save")
-                    .frame(maxWidth: .infinity, minHeight: 36)
+                WideLabel(title: "Save")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(BlockButtonStyle.main)
             .disabled(model.isSaved)
             .accessibilityIdentifier("builder.save")
         }
-        .padding()
-        .background(.bar)
+        .pinnedBar()
     }
 
     /// Shown after a delete, until the blocks change again: what was deleted and a button that brings it
@@ -224,12 +229,12 @@ struct BuilderView: View {
                 model.undoDelete()
                 AccessibilityNotification.Announcement("Put back").post()
             }
-            .buttonStyle(.bordered)
+            .font(.headline)
+            .frame(minHeight: 44)
             .accessibilityIdentifier("builder.undo")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16)
+        .background(Theme.surface.color, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     @ViewBuilder
@@ -274,54 +279,76 @@ struct BuilderView: View {
     }
 }
 
-/// What a block is, in two or three lines: for a step its name, kind and time; for a repeat block its
-/// exercises, its rounds and timings, and how long it runs. The kind is a word on its colour, never the
-/// colour alone.
+/// What a block is: a tile with its time (a repeat block: its rounds, orange over mint) and two lines of
+/// words. The kind is always a word beside its colour, never the colour alone.
 struct BlockSummary: View {
     let block: WorkoutBlock
 
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
-        switch block {
-        case .step(let step):
-            VStack(alignment: .leading, spacing: 4) {
-                Text(step.name)
-                    .foregroundStyle(Color.primary)
-                    .multilineTextAlignment(.leading)
-                HStack(spacing: 8) {
-                    chip(StepPalette.label(for: step.kind), ink: StepPalette.ink, ground: StepPalette.rgb(for: step.kind))
-                    Text(TimeText.clock(step.seconds))
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.secondary)
-                }
-            }
-        case .repeating(let repeatBlock):
-            VStack(alignment: .leading, spacing: 4) {
-                Text(BuilderViewModel.exerciseLine(repeatBlock))
-                    .foregroundStyle(Color.primary)
-                    .multilineTextAlignment(.leading)
-                HStack(spacing: 8) {
-                    chip("REPEAT", ink: StepPalette.white, ground: StepPalette.pausedLevel)
-                    Text(BuilderViewModel.total(of: block))
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.secondary)
-                }
-                Text(BuilderViewModel.repeatLine(repeatBlock))
-                    .multilineTextAlignment(.leading)
+        // At the accessibility sizes the words go under the tile, where they have the row's width.
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            tile
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Theme.text.color)
+                Text(detail)
                     .font(.subheadline)
                     .monospacedDigit()
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(Theme.quiet.color)
             }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func chip(_ word: String, ink: StepPalette.RGB, ground: StepPalette.RGB) -> some View {
-        Text(word)
-            .font(.caption.weight(.bold))
-            .foregroundStyle(ink.color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(ground.color, in: Capsule())
+    private var title: String {
+        switch block {
+        case .step(let step): step.name
+        case .repeating(let repeatBlock): BuilderViewModel.exerciseLine(repeatBlock)
+        }
+    }
+
+    private var detail: String {
+        switch block {
+        case .step(let step): BuilderViewModel.word(for: step.kind)
+        case .repeating(let repeatBlock): BuilderViewModel.timingLine(repeatBlock)
+        }
+    }
+
+    private var tile: some View {
+        VStack(spacing: 0) {
+            FigureText(figure, size: 30)
+                .foregroundStyle(StepPalette.ink.color)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ground)
+            if case .repeating(let repeatBlock) = block, repeatBlock.restSeconds > 0 {
+                StepPalette.color(for: .rest)
+                    .frame(height: 16)
+            }
+        }
+        .frame(width: 78, height: 62)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var figure: String {
+        switch block {
+        case .step(let step): TimeText.clock(step.seconds)
+        case .repeating(let repeatBlock): "\(repeatBlock.rounds)\u{00D7}"
+        }
+    }
+
+    private var ground: Color {
+        switch block {
+        case .step(let step): StepPalette.color(for: step.kind)
+        case .repeating: StepPalette.color(for: .work)
+        }
     }
 }

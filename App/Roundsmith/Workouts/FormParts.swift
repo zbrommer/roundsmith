@@ -93,29 +93,30 @@ struct WheelPicker: UIViewRepresentable {
     }
 }
 
-/// The scroll identity of the row that holds a wheel row's wheels.
-private nonisolated func wheelRowID(_ row: String) -> String {
-    "\(row).wheel.row"
+/// The scroll identity of the row that holds a tile's wheels.
+private nonisolated func wheelRowID(_ tile: String) -> String {
+    "\(tile).wheel.row"
 }
 
-/// A form with wheel rows. When a wheel opens below the last rows of the form it would open out of
+/// A form with wheel tiles. When a wheel opens below the last rows of the form it would open out of
 /// sight, so the form scrolls just far enough to show it.
 struct WheelForm<Content: View>: View {
-    /// The id of the form's one open wheel row, if any.
+    /// The id of the form's one open wheel, if any.
     let open: String?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollViewReader { proxy in
-            Form(content: content)
-                .onChange(of: open) { _, row in
-                    guard let row else { return }
+            List(content: content)
+                .plainList()
+                .onChange(of: open) { _, tile in
+                    guard let tile else { return }
                     // After the new row has been laid out. A wheel that has closed again by then has
                     // no row to scroll to, and nothing moves.
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(250))
                         withAnimation {
-                            proxy.scrollTo(wheelRowID(row))
+                            proxy.scrollTo(wheelRowID(tile))
                         }
                     }
                 }
@@ -123,81 +124,20 @@ struct WheelForm<Content: View>: View {
     }
 }
 
-/// The row a wheel belongs to: a title on the left, the value on the right. A tap opens the wheel in a
-/// row of its own directly below, and a second tap closes it.
-///
-/// The wheel opens in the form, not in a sheet: the form stays in view, the total in the pinned bar
-/// follows the wheel as it turns, and the quick generate form (a sheet itself) does not have to put a
-/// second sheet on top of the first. `open` is the id of the form's one open wheel row, so opening one
-/// closes the other.
-private struct WheelRow: View {
-    let title: String
-    let value: String
-    let id: String
-    let columns: [WheelPicker.Column]
-    @Binding var selection: [Int]
-    @Binding var open: String?
-
-    private var isOpen: Bool {
-        open == id
-    }
-
-    var body: some View {
-        Button {
-            withAnimation {
-                open = isOpen ? nil : id
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Text(title)
-                    .foregroundStyle(Color.primary)
-                Spacer(minLength: 8)
-                Text(value)
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(isOpen ? Color.accentColor : Color.secondary)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.footnote)
-                    .foregroundStyle(Color.secondary)
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 30)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(value)")
-        .accessibilityHint(isOpen ? "Closes the wheel" : "Opens the wheel to change it")
-        .accessibilityIdentifier(id)
-        if isOpen {
-            WheelPicker(columns: columns, selection: $selection, id: "\(id).wheel")
-                .frame(height: WheelPicker.height)
-                .id(wheelRowID(id))
-        }
-    }
-}
-
-/// A time, set with a minutes wheel and a seconds wheel: "Work  1 min 30 sec". The row is `<id>` and its
-/// wheels are `<id>.wheel`. `zeroText` is what the row says for 0 ("No rest", "None").
-struct TimeRow: View {
-    let title: String
+/// The two wheels of a time, minutes and seconds.
+struct TimeWheels: View {
     @Binding var seconds: Int
-    let id: String
-    var zeroText: String?
-    @Binding var open: String?
-
     /// The minutes the time had before a wheel changed it, when the wheels do not offer them (a stored
-    /// time of an hour or more). They stay an entry of the minutes wheel while this row is on screen.
-    @State private var keptMinutes: Int?
+    /// time of an hour or more). They stay an entry of the minutes wheel while the form is on screen.
+    @Binding var keptMinutes: Int?
+    let id: String
 
     private var minuteChoices: [Int] {
         TimeWheel.minuteChoices(showing: seconds, keeping: keptMinutes)
     }
 
     var body: some View {
-        WheelRow(
-            title: title,
-            value: seconds <= 0 ? (zeroText ?? TimeWheel.text(seconds)) : TimeWheel.text(seconds),
-            id: id,
+        WheelPicker(
             columns: [
                 WheelPicker.Column(label: "Minutes", titles: minuteChoices.map { "\($0) min" }),
                 WheelPicker.Column(label: "Seconds", titles: TimeWheel.range.map { "\($0) sec" }),
@@ -219,32 +159,26 @@ struct TimeRow: View {
                     }
                 }
             ),
-            open: $open
+            id: id
         )
+        .frame(height: WheelPicker.height)
     }
 }
 
-/// The rounds of a repeat block, set with one wheel whose first entry is "One per exercise". The row is
-/// `<id>` and its wheel is `<id>.wheel`.
-struct RoundsRow: View {
+/// The one wheel of a repeat block's rounds. Its first entry is "One per exercise".
+struct RoundsWheels: View {
     @Binding var rounds: Int?
-    let exerciseCount: Int
-    let id: String
-    @Binding var open: String?
-
     /// The rounds before the wheel changed them, when the wheel does not offer them (a stored number
-    /// above 99). They stay an entry of the wheel while this row is on screen.
-    @State private var keptRounds: Int?
+    /// above 99). They stay an entry of the wheel while the form is on screen.
+    @Binding var keptRounds: Int?
+    let id: String
 
     private var choices: [Int?] {
         RoundsWheel.choices(showing: rounds, keeping: keptRounds)
     }
 
     var body: some View {
-        WheelRow(
-            title: "Rounds",
-            value: RoundsWheel.text(rounds, exercises: exerciseCount),
-            id: id,
+        WheelPicker(
             columns: [
                 WheelPicker.Column(label: "Rounds", titles: choices.map { RoundsWheel.title($0) }),
             ],
@@ -264,14 +198,164 @@ struct RoundsRow: View {
                     }
                 }
             ),
-            open: $open
+            id: id
         )
+        .frame(height: WheelPicker.height)
     }
 }
 
-/// The exercises of a form, one row each: a delete button, the name, and (the form is in edit mode) a
-/// drag handle. Below them the "Add exercise" row. The quick generate form and the repeat block editor
-/// both use this, inside a `Section`.
+/// One value of a form that is set with a wheel, and how its tile looks.
+struct WheelTile: Identifiable {
+    enum Value {
+        /// `zeroText` is what the tile says for 0 ("No rest", "None").
+        case time(Binding<Int>, zeroText: String?)
+        case rounds(Binding<Int?>, exerciseCount: Int)
+    }
+
+    let id: String
+    let title: String
+    let value: Value
+    let ground: Color
+    let ink: Color
+    /// The smaller tiles of what a workout can do without.
+    var small = false
+
+    /// What VoiceOver reads after the title: "1 min 30 sec", "No rest", "2 · one per exercise".
+    var spoken: String {
+        switch value {
+        case .time(let seconds, let zeroText):
+            if seconds.wrappedValue <= 0, let zeroText { return zeroText }
+            return TimeWheel.text(seconds.wrappedValue)
+        case .rounds(let rounds, let count):
+            return RoundsWheel.text(rounds.wrappedValue, exercises: count)
+        }
+    }
+
+    /// The large figure on the tile: "1:30", "None", "2".
+    var figure: String {
+        switch value {
+        case .time(let seconds, let zeroText):
+            if seconds.wrappedValue <= 0, let zeroText { return zeroText }
+            return TimeText.clock(seconds.wrappedValue)
+        case .rounds(let rounds, let count):
+            return "\(rounds.wrappedValue ?? max(count, 1))"
+        }
+    }
+
+    /// A word under the title, when the figure alone does not say everything.
+    var note: String? {
+        if case .rounds(let rounds, _) = value, rounds.wrappedValue == nil {
+            return "one per exercise"
+        }
+        return nil
+    }
+}
+
+/// Values side by side as tiles. A tap opens a tile's wheel in a row of its own directly below them, and
+/// a second tap closes it. The tile is `<id>` and its wheel `<id>.wheel`.
+///
+/// The wheel opens in the form, not in a sheet: the form stays in view, the total in the pinned bar
+/// follows the wheel as it turns, and the quick generate form (a sheet itself) does not have to put a
+/// second sheet on top of the first. `open` is the id of the form's one open wheel, so opening one closes
+/// the other.
+struct WheelTiles: View {
+    let tiles: [WheelTile]
+    @Binding var open: String?
+
+    @Environment(\.dynamicTypeSize) private var textSize
+    /// What the wheels keep on offer (`TimeWheels.keptMinutes`, `RoundsWheels.keptRounds`), by tile.
+    @State private var kept: [String: Int] = [:]
+
+    var body: some View {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            ForEach(tiles) { tile in
+                button(tile)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .plainRow()
+        if let tile = tiles.first(where: { $0.id == open }) {
+            wheel(tile)
+                .id(wheelRowID(tile.id))
+                .plainRow()
+        }
+    }
+
+    private func button(_ tile: WheelTile) -> some View {
+        let isOpen = open == tile.id
+        return Button {
+            withAnimation {
+                open = isOpen ? nil : tile.id
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(tile.title)
+                    .font(.headline)
+                if let note = tile.note {
+                    Text(note)
+                        .font(.caption)
+                }
+                Spacer(minLength: 4)
+                FigureText(tile.figure, size: tile.small ? 28 : 44)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: tile.small ? 78 : 104, maxHeight: .infinity, alignment: .leading)
+            .overlay {
+                if isOpen {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Theme.text.color, lineWidth: 3)
+                }
+            }
+        }
+        .buttonStyle(BlockButtonStyle(fill: tile.ground, ink: tile.ink, corner: 20))
+        .accessibilityLabel("\(tile.title), \(tile.spoken)")
+        .accessibilityHint(isOpen ? "Closes the wheel" : "Opens the wheel to change it")
+        .accessibilityIdentifier(tile.id)
+    }
+
+    @ViewBuilder
+    private func wheel(_ tile: WheelTile) -> some View {
+        let keep = Binding(get: { kept[tile.id] }, set: { kept[tile.id] = $0 })
+        switch tile.value {
+        case .time(let seconds, _):
+            TimeWheels(seconds: seconds, keptMinutes: keep, id: "\(tile.id).wheel")
+        case .rounds(let rounds, _):
+            RoundsWheels(rounds: rounds, keptRounds: keep, id: "\(tile.id).wheel")
+        }
+    }
+}
+
+/// The three tiles of rounds of work and rest, the same in the quick generate form (`quick`) and the
+/// repeat block editor (`repeat`).
+struct RoundTiles: View {
+    @Binding var work: Int
+    @Binding var rest: Int
+    @Binding var rounds: Int?
+    let exerciseCount: Int
+    let id: String
+    @Binding var open: String?
+
+    var body: some View {
+        WheelTiles(tiles: [
+            WheelTile(id: "\(id).work", title: "Work", value: .time($work, zeroText: nil),
+                      ground: StepPalette.color(for: .work), ink: StepPalette.ink.color),
+            WheelTile(id: "\(id).rest", title: "Rest", value: .time($rest, zeroText: "No rest"),
+                      ground: StepPalette.color(for: .rest), ink: StepPalette.ink.color),
+            WheelTile(id: "\(id).rounds", title: "Rounds", value: .rounds($rounds, exerciseCount: exerciseCount),
+                      ground: Theme.slate.color, ink: StepPalette.white.color),
+        ], open: $open)
+    }
+}
+
+/// The exercises of a form under their heading, one row each: the name, a delete button, and (the form is
+/// in edit mode) a drag handle. Below them the "Add exercise" button. The quick generate form and the
+/// repeat block editor both use this.
 ///
 /// A name field grows to more lines when the name is long. Return goes to a new row below, and on the
 /// empty last row it closes the keyboard; several lines pasted into one row become a row each
@@ -284,23 +368,17 @@ struct ExerciseRows<Field: Hashable>: View {
     let id: String
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            PartHeading(title: "Exercises")
+            NoteText(text: "One per round, then the list starts over.")
+        }
+        .plainRow(top: 18, bottom: 4)
         ForEach(Array(list.rows.enumerated()), id: \.element.id) { index, row in
             HStack(spacing: 4) {
-                Button {
-                    list.delete(row.id)
-                } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(list.canDelete(row.id) ? Color.red : Color.secondary.opacity(0.35))
-                        .frame(width: 36, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(!list.canDelete(row.id))
-                .accessibilityLabel("Delete exercise \(index + 1)")
-                .accessibilityIdentifier("\(id).exercise.delete.\(index)")
                 TextField("Exercise \(index + 1)", text: name(of: row.id), axis: .vertical)
+                    .font(.title3)
                     .lineLimit(1...3)
+                    .frame(minHeight: 44)
                     .autocorrectionDisabled()
                     .submitLabel(.next)
                     .focused(focus, equals: field(row.id))
@@ -317,7 +395,21 @@ struct ExerciseRows<Field: Hashable>: View {
                     .onSubmit {
                         list.setName(list.name(of: row.id) + "\n", for: row.id)
                     }
+                Button {
+                    list.delete(row.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.quiet.color.opacity(list.canDelete(row.id) ? 1 : 0.35))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(!list.canDelete(row.id))
+                .accessibilityLabel("Delete exercise \(index + 1)")
+                .accessibilityIdentifier("\(id).exercise.delete.\(index)")
             }
+            .plainRow(top: 2, bottom: 2, line: true)
         }
         .onMove { offsets, target in
             list.move(fromOffsets: offsets, toOffset: target)
@@ -325,10 +417,11 @@ struct ExerciseRows<Field: Hashable>: View {
         Button {
             moveKeyboard(to: list.add())
         } label: {
-            Label("Add exercise", systemImage: "plus")
+            WideLabel(title: "Add exercise", systemImage: "plus")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(BlockButtonStyle.quiet)
         .accessibilityIdentifier("\(id).addExercise")
+        .plainRow(top: 10)
     }
 
     /// The text of one row, found by identity so it stays right when the rows move.

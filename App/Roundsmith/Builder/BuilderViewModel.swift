@@ -188,6 +188,20 @@ final class BuilderViewModel {
         return "\(rounds) · \(TimeText.clock(block.workSeconds)) work · \(rest)"
     }
 
+    /// The same for the eye, beside a tile that has the rounds: "30 s work, 15 s rest, 2:45 in all".
+    static func timingLine(_ block: RepeatBlock) -> String {
+        let rest = block.restSeconds > 0 ? "\(LengthText.short(block.restSeconds)) rest" : "no rest"
+        return "\(LengthText.short(block.workSeconds)) work, \(rest), \(total(of: .repeating(block))) in all"
+    }
+
+    /// What VoiceOver reads for a block's row.
+    static func spoken(_ block: WorkoutBlock) -> String {
+        switch block {
+        case .step(let step): "\(step.name), \(word(for: step.kind)), \(TimeText.clock(step.seconds))"
+        case .repeating(let repeatBlock): "\(exerciseLine(repeatBlock)), \(repeatLine(repeatBlock)), \(total(of: block))"
+        }
+    }
+
     /// The exercise names in round order, or what to do when there are none.
     static func exerciseLine(_ block: RepeatBlock) -> String {
         block.exercises.isEmpty ? "No exercises yet" : block.exercises.joined(separator: ", ")
@@ -198,7 +212,7 @@ final class BuilderViewModel {
         TimeText.clock(Workout(name: "", blocks: [block]).totalSeconds)
     }
 
-    /// The kind's word as the segmented control and the rows write it: "Warm-up", "Work", "Rest", "Cool-down".
+    /// The kind's word as the kind buttons and the rows write it: "Warm-up", "Work", "Rest", "Cool-down".
     static func word(for kind: StepKind) -> String {
         kind.defaultName
     }

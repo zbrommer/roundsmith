@@ -155,8 +155,12 @@ struct WorkoutListViewModelTests {
     }
 
     @Test func theWordsUnderARow() {
-        #expect(WorkoutListViewModel.summary(of: StarterTemplates.all[0]) == "21:30 · 21 steps")
-        #expect(WorkoutListViewModel.summary(of: simple("One", seconds: 5)) == "0:05 · 1 step")
+        #expect(WorkoutListViewModel.detail(of: StarterTemplates.all[0].expanded()) == "6 rounds, 30 s work, 90 s rest")
+        #expect(WorkoutListViewModel.detail(of: simple("One", seconds: 5).expanded()) == "1 step")
+        #expect(WorkoutListViewModel.detail(of: StarterTemplates.easyDay.expanded()) == "11 steps")
+        // Two repeat blocks: neither speaks for the whole workout.
+        let block = WorkoutBlock.repeating(RepeatBlock(rounds: 2, workSeconds: 20, restSeconds: 10, exercises: ["A"]))
+        #expect(WorkoutListViewModel.detail(of: Workout(name: "Two", blocks: [block, block]).expanded()) == "6 steps")
         #expect(WorkoutListViewModel.explanation(of: .newerVersion(2)) == "Made by a newer version of Roundsmith. Update the app to open it.")
         #expect(WorkoutListViewModel.explanation(of: .damaged) == "This workout's data cannot be read.")
     }

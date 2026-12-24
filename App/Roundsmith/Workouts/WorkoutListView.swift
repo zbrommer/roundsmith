@@ -14,8 +14,8 @@ struct QuickSession: Identifiable {
 }
 
 /// The entry screen: the saved workouts. Tap one to open the player; the row's menu edits, copies, moves
-/// and deletes it; "+" makes a new one, in the builder or with the quick generate form; the gear opens
-/// Settings.
+/// and deletes it; "New workout" at the bottom makes one, in the builder or with the quick generate form;
+/// the button at the top opens Settings.
 struct WorkoutListView: View {
     private enum AfterSheet {
         case start(Workout)
@@ -46,6 +46,7 @@ struct WorkoutListView: View {
                     list
                 }
             }
+            .background(Theme.ground.color)
             .navigationTitle(AppInfo.name)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -63,27 +64,9 @@ struct WorkoutListView: View {
                             haptics: services.haptics
                         ))
                     } label: {
-                        Label("Settings", systemImage: "gearshape")
+                        Label("Settings", systemImage: "slider.horizontal.3")
                     }
                     .accessibilityIdentifier("list.settings")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            openBuilder(model.makeBuilder())
-                        } label: {
-                            Label("New workout", systemImage: "square.and.pencil")
-                        }
-                        Button {
-                            openQuickGenerate()
-                        } label: {
-                            Label("Quick generate", systemImage: "bolt")
-                        }
-                    } label: {
-                        Label("Add a workout", systemImage: "plus")
-                    }
-                    .disabled(model.loadError != nil)
-                    .accessibilityIdentifier("list.add")
                 }
             }
         }
@@ -138,141 +121,183 @@ struct WorkoutListView: View {
 
     private var list: some View {
         List {
-            Section {
-                ForEach(model.rows) { row in
-                    rowView(row)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            ForEach(model.rows) { row in
+                rowView(row)
+                    .plainRow(top: 10, bottom: 14)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
+                            pendingDelete = row
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                        .tint(.red)
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        if row.workout != nil {
                             Button {
-                                pendingDelete = row
+                                model.duplicate(row.id)
                             } label: {
-                                Label("Delete", systemImage: "trash")
+                                Label("Duplicate", systemImage: "plus.square.on.square")
                             }
-                            .tint(.red)
+                            .tint(.blue)
                         }
-                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                            if row.workout != nil {
-                                Button {
-                                    model.duplicate(row.id)
-                                } label: {
-                                    Label("Duplicate", systemImage: "plus.square.on.square")
-                                }
-                                .tint(.blue)
-                            }
-                        }
-                }
-                .onMove { offsets, target in
-                    model.move(fromOffsets: offsets, toOffset: target)
-                }
-            } footer: {
-                modelLine
+                    }
             }
+            .onMove { offsets, target in
+                model.move(fromOffsets: offsets, toOffset: target)
+            }
+        }
+        .plainList()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            newWorkoutButton
         }
     }
 
+    /// Two ways to make a workout, behind one button.
+    private var newWorkoutButton: some View {
+        Menu {
+            Button {
+                openBuilder(model.makeBuilder())
+            } label: {
+                Label("Step by step", systemImage: "list.bullet")
+            }
+            Button {
+                openQuickGenerate()
+            } label: {
+                Label("Quick generate", systemImage: "bolt")
+            }
+        } label: {
+            WideLabel(title: "New workout", systemImage: "plus")
+        }
+        .menuStyle(.button)
+        .buttonStyle(BlockButtonStyle.main)
+        .accessibilityIdentifier("list.add")
+        .pinnedBar()
+    }
+
+    /// Room for the "…" button in the top right corner of a row.
+    private static let menuWidth: CGFloat = 44
+
+    @ViewBuilder
     private func rowView(_ row: StoredWorkout) -> some View {
-        HStack(spacing: 8) {
-            switch row.content {
-            case .workout(let workout):
-                Button {
-                    openPlayer(workout)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.name)
-                            .foregroundStyle(Color.primary)
-                        Text(WorkoutListViewModel.summary(of: workout))
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(Color.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("workout.\(row.name)")
-            case .unreadable(let reason):
-                VStack(alignment: .leading, spacing: 2) {
+        switch row.content {
+        case .workout(let workout):
+            // The whole row opens the player. The menu lies on top of its corner, not inside the button,
+            // so the two are separate targets.
+            Button {
+                openPlayer(workout)
+            } label: {
+                WorkoutRowLabel(name: row.name, plan: workout.expanded(), menuWidth: Self.menuWidth)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("workout.\(row.name)")
+            .overlay(alignment: .topTrailing) {
+                rowMenu(row)
+            }
+        case .unreadable(let reason):
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(row.name)
+                        .font(.title3.weight(.bold))
                     Label(WorkoutListViewModel.explanation(of: reason), systemImage: "exclamationmark.triangle")
                         .font(.subheadline)
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(Theme.quiet.color)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("workout.unreadable.\(row.name)")
+                rowMenu(row)
             }
-            Menu {
-                if row.workout != nil {
-                    Button {
-                        openBuilder(model.makeBuilder(editing: row))
-                    } label: {
-                        Label("Edit workout", systemImage: "pencil")
-                    }
-                    Button {
-                        model.duplicate(row.id)
-                    } label: {
-                        Label("Duplicate", systemImage: "plus.square.on.square")
-                    }
-                }
-                Button {
-                    model.moveUp(row.id)
-                } label: {
-                    Label("Move up", systemImage: "arrow.up")
-                }
-                .disabled(!model.canMoveUp(row.id))
-                Button {
-                    model.moveDown(row.id)
-                } label: {
-                    Label("Move down", systemImage: "arrow.down")
-                }
-                .disabled(!model.canMoveDown(row.id))
-                Button(role: .destructive) {
-                    pendingDelete = row
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("More for \(row.name)")
-            .accessibilityIdentifier("workout.menu.\(row.name)")
         }
+    }
+
+    private func rowMenu(_ row: StoredWorkout) -> some View {
+        Menu {
+            if row.workout != nil {
+                Button {
+                    openBuilder(model.makeBuilder(editing: row))
+                } label: {
+                    Label("Edit workout", systemImage: "pencil")
+                }
+                Button {
+                    model.duplicate(row.id)
+                } label: {
+                    Label("Duplicate", systemImage: "plus.square.on.square")
+                }
+            }
+            Button {
+                model.moveUp(row.id)
+            } label: {
+                Label("Move up", systemImage: "arrow.up")
+            }
+            .disabled(!model.canMoveUp(row.id))
+            Button {
+                model.moveDown(row.id)
+            } label: {
+                Label("Move down", systemImage: "arrow.down")
+            }
+            .disabled(!model.canMoveDown(row.id))
+            Button(role: .destructive) {
+                pendingDelete = row
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        } label: {
+            MoreLabel()
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("More for \(row.name)")
+        .accessibilityIdentifier("workout.menu.\(row.name)")
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            ContentUnavailableView {
-                Label("No workouts yet", systemImage: "list.bullet.rectangle")
-            } description: {
-                Text("Type in your exercises and timings to make one, build one step by step, or bring back the starter workouts.")
-            } actions: {
-                Button("Quick generate") {
-                    openQuickGenerate()
-                }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("empty.quick")
-                Button("New workout") {
-                    openBuilder(model.makeBuilder())
-                }
-                .accessibilityIdentifier("empty.new")
-                Button("Add the starter workouts") {
-                    model.addStarters()
-                }
-                .accessibilityIdentifier("empty.starters")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                GhostStrip()
+                    .frame(height: 62)
+                    .padding(.bottom, 20)
+                Text("No workouts yet")
+                    .font(.title.weight(.heavy))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Type your exercises and timings, and Roundsmith builds the workout.")
+                    .font(.title3)
+                    .foregroundStyle(Theme.quiet.color)
             }
-            modelLine
-                .font(.footnote)
-                .foregroundStyle(Color.secondary)
-                .padding(.bottom)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(24)
         }
-    }
-
-    private var modelLine: some View {
-        Text(AppInfo.modelLine(version: String(describing: WorkoutModel.modelVersion)))
-            .accessibilityIdentifier("modelLine")
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .foregroundStyle(Theme.text.color)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 10) {
+                Button {
+                    openQuickGenerate()
+                } label: {
+                    WideLabel(title: "Quick generate", large: true)
+                }
+                .buttonStyle(BlockButtonStyle.go)
+                .accessibilityIdentifier("empty.quick")
+                HStack(spacing: 10) {
+                    Button {
+                        openBuilder(model.makeBuilder())
+                    } label: {
+                        WideLabel(title: "Step by step")
+                    }
+                    .accessibilityIdentifier("empty.new")
+                    Button {
+                        model.addStarters()
+                    } label: {
+                        WideLabel(title: "Add starters")
+                    }
+                    .accessibilityLabel("Add the starter workouts")
+                    .accessibilityIdentifier("empty.starters")
+                }
+                .buttonStyle(BlockButtonStyle.quiet)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+        }
     }
 
     // MARK: Actions
@@ -310,6 +335,71 @@ struct WorkoutListView: View {
     }
 }
 
+/// What a readable row shows: the name, what the rounds are, the total, and the workout as a strip.
+private struct WorkoutRowLabel: View {
+    let name: String
+    let plan: ExpandedWorkout
+    let menuWidth: CGFloat
+
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // At the accessibility sizes the total goes under the words, which then have the row's width.
+            let layout = textSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                        .font(.title3.weight(.bold))
+                    Text(WorkoutListViewModel.detail(of: plan))
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.quiet.color)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                FigureText(TimeText.clock(plan.totalSeconds), size: 34)
+                    .layoutPriority(1)
+            }
+            .padding(.trailing, menuWidth)
+            WorkoutStrip(steps: plan.steps)
+                .frame(height: 14)
+        }
+        .foregroundStyle(Theme.text.color)
+        .contentShape(Rectangle())
+    }
+}
+
+/// The "…" of a row's menu, drawn at the row's right edge with a full-size touch area.
+struct MoreLabel: View {
+    var body: some View {
+        Image(systemName: "ellipsis")
+            .font(.title3.weight(.bold))
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .foregroundStyle(Theme.quiet.color)
+            .frame(width: 44, height: 44, alignment: .trailing)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The strip of a workout that does not exist yet.
+private struct GhostStrip: View {
+    private static let lengths = [10, 7, 13, 7, 13, 7, 13, 10]
+
+    var body: some View {
+        Canvas { context, size in
+            for segment in StripLayout.segments(lengths: Self.lengths, width: size.width, gap: 6) {
+                let frame = CGRect(x: segment.x, y: 0, width: segment.width, height: size.height).insetBy(dx: 1, dy: 1)
+                context.stroke(Path(roundedRect: frame, cornerRadius: 9), with: .color(Theme.quiet.color),
+                               style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// Shown instead of the list when the store did not open, could not be set up, or could not be read.
 /// Nothing is deleted or replaced; the file stays as it is. "Try again" does the same thing once more.
 struct StoreErrorView: View {
@@ -318,16 +408,37 @@ struct StoreErrorView: View {
     let retry: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: "exclamationmark.triangle")
-        } description: {
-            Text("Roundsmith has not changed or deleted anything.")
-            Text(detail)
-                .font(.footnote)
-        } actions: {
-            Button("Try again", action: retry)
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("storeError.retry")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 48, weight: .semibold))
+                    .padding(.bottom, 12)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.title.weight(.heavy))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Roundsmith has not changed or deleted anything.")
+                    .font(.title3)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.quiet.color)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
+        }
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .foregroundStyle(Theme.text.color)
+        .background(Theme.ground.color)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(action: retry) {
+                WideLabel(title: "Try again")
+            }
+            .buttonStyle(BlockButtonStyle.main)
+            .accessibilityIdentifier("storeError.retry")
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
         }
     }
 }
