@@ -242,7 +242,7 @@ private struct PlanPartRow: View {
 }
 
 /// The steps of an open part under its line: each round with its number, exercise and time and the rest
-/// after it, or the single steps by name. Lazy, because a repeat block can have hundreds of rounds.
+/// after it, or the single steps with their times. Lazy, because a repeat block can have hundreds of rounds.
 private struct PlanPartSteps: View {
     let part: PlanPart
 

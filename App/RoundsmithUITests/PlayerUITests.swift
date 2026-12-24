@@ -163,6 +163,7 @@ final class PlayerUITests: XCTestCase {
         let rounds = app.buttons["player.part.5"]
         let firstRound = app.descendants(matching: .any)["player.step.5"]
         XCTAssertFalse(firstRound.exists, "the rounds are open before a tap")
+        XCTAssertEqual(rounds.value as? String, "collapsed")
         rounds.tap()
         XCTAssertTrue(firstRound.waitForExistence(timeout: 5), "a tap did not open the rounds")
         XCTAssertEqual(firstRound.label, "Round 1, Fast march, 30 sec")
@@ -170,9 +171,19 @@ final class PlayerUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["player.step.7"].label, "Round 2, Chair squat, 30 sec")
         XCTAssertGreaterThanOrEqual(firstRound.frame.minY, rounds.frame.maxY - 1, "the rounds do not open below their line")
         XCTAssertTrue(start.isHittable, "Start is gone with the rounds open")
+        XCTAssertEqual(rounds.value as? String, "expanded")
         shoot(app, "55-ready-rounds-open")
         rounds.tap()
         XCTAssertTrue(firstRound.waitForNonExistence(timeout: 5), "a second tap did not close the rounds")
+
+        // The warm-up opens to its steps, which have no round.
+        let warmUp = app.buttons["player.part.0"]
+        let firstStep = app.descendants(matching: .any)["player.step.0"]
+        warmUp.tap()
+        XCTAssertTrue(firstStep.waitForExistence(timeout: 5), "a tap did not open the warm-up")
+        XCTAssertEqual(firstStep.label, "March in place, 1 min")
+        warmUp.tap()
+        XCTAssertTrue(firstStep.waitForNonExistence(timeout: 5), "a second tap did not close the warm-up")
 
         // Running: the countdown moves.
         start.tap()
@@ -273,9 +284,14 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(start.isHittable, "Start cannot be tapped at a large text size")
         XCTAssertTrue(app.buttons["player.close"].isHittable, "the start screen cannot be closed at a large text size")
         shoot(app, "52-ready-large-text")
-        app.buttons["player.part.5"].tap()
+        // At this size the rounds are at the foot of the screen: up first, so there is room under them.
+        // The steps are built only as they come on screen.
+        let rounds = app.buttons["player.part.5"]
+        rounds.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        rounds.tap()
         XCTAssertTrue(app.descendants(matching: .any)["player.step.5"].waitForExistence(timeout: 5), "the rounds do not open at a large text size")
-        app.swipeUp()
         assertWhole(app, ["player.start", "player.close"], "large text, rounds open")
         shoot(app, "56-ready-rounds-open-large-text")
         start.tap()
@@ -307,8 +323,11 @@ final class PlayerUITests: XCTestCase {
         XCTAssertTrue(wait(for: workout, toMatch: "isHittable == true"), "the list cannot be used again")
         workout.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 10), "the player did not open a second time")
+        rounds.tap()
+        XCTAssertTrue(wait(for: rounds, toMatch: "value == %@", "expanded"), "the rounds do not open the second time")
         turn(app, to: .landscapeLeft)
         XCTAssertTrue(wait(for: start, toMatch: "isHittable == true"), "Start is gone in landscape")
+        XCTAssertEqual(rounds.value as? String, "expanded", "turning the phone closed the rounds")
         assertWhole(app, ["player.start", "player.close"], "large text, landscape, start screen")
         shoot(app, "53-ready-landscape-large-text")
         start.tap()
