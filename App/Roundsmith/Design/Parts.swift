@@ -12,6 +12,15 @@ struct WideLabel: View {
     /// The size of the player's buttons.
     var large = false
 
+    /// Compact when the phone is on its side. The buttons of a form are then lower: with the keyboard up
+    /// there is little room above them for the field being typed in.
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    private var height: CGFloat {
+        if large { return Self.playerHeight }
+        return heightClass == .compact ? 44 : Self.formHeight
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             if let systemImage {
@@ -25,7 +34,7 @@ struct WideLabel: View {
         .minimumScaleFactor(0.5)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: large ? Self.playerHeight : Self.formHeight)
+        .frame(maxWidth: .infinity, minHeight: height)
     }
 }
 
@@ -89,9 +98,11 @@ struct NoteText: View {
     }
 }
 
-/// A one-line text field with its name above it.
+/// A one-line text field with its name above it. The whole box takes the tap: `focus` gives the field the
+/// keyboard when a tap lands beside its line of text.
 struct NamedField<Field: View>: View {
     let title: String
+    let focus: () -> Void
     @ViewBuilder let field: () -> Field
 
     var body: some View {
@@ -105,8 +116,27 @@ struct NamedField<Field: View>: View {
                 .font(.title3)
                 .padding(.horizontal, 16)
                 .frame(minHeight: 54)
-                .background(Theme.surface.color, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Theme.surface.color)
+                        .onTapGesture(perform: focus)
+                }
         }
+    }
+}
+
+/// The live total and the buttons of a pinned bar: one above the other, or side by side with the phone on
+/// its side, where the keyboard and a tall bar would leave no room for the form.
+struct TotalAndButtons<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    var body: some View {
+        let layout = heightClass == .compact
+            ? AnyLayout(HStackLayout(spacing: 24))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        layout(content)
     }
 }
 

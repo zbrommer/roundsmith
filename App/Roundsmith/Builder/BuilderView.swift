@@ -26,7 +26,7 @@ struct BuilderView: View {
         NavigationStack {
             List {
                 VStack(alignment: .leading, spacing: 8) {
-                    NamedField(title: "Name") {
+                    NamedField(title: "Name", focus: { nameFocused = true }) {
                         TextField("Workout name", text: $model.draft.name)
                             .submitLabel(.done)
                             .focused($nameFocused)
@@ -201,18 +201,20 @@ struct BuilderView: View {
             if let undo = model.undoLine {
                 undoBar(undo)
             }
-            TotalLine(words: WorkoutListViewModel.stepCount(of: plan), plan: plan, spoken: model.totalLine, id: "builder.total")
             if let problems = model.problemLine {
                 IssueLabel(message: problems, id: "builder.problems")
             }
-            Button {
-                save()
-            } label: {
-                WideLabel(title: "Save")
+            TotalAndButtons {
+                TotalLine(words: WorkoutListViewModel.stepCount(of: plan), plan: plan, spoken: model.totalLine, id: "builder.total")
+                Button {
+                    save()
+                } label: {
+                    WideLabel(title: "Save")
+                }
+                .buttonStyle(BlockButtonStyle.main)
+                .disabled(model.isSaved)
+                .accessibilityIdentifier("builder.save")
             }
-            .buttonStyle(BlockButtonStyle.main)
-            .disabled(model.isSaved)
-            .accessibilityIdentifier("builder.save")
         }
         .pinnedBar()
     }

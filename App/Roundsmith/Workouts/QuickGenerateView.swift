@@ -30,7 +30,7 @@ struct QuickGenerateView: View {
     var body: some View {
         NavigationStack {
             WheelForm(open: openWheel) {
-                NamedField(title: "Name") {
+                NamedField(title: "Name", focus: { focus = .name }) {
                     TextField("Workout name", text: $model.form.name)
                         .submitLabel(.done)
                         .focused($focus, equals: .name)
@@ -122,28 +122,30 @@ struct QuickGenerateView: View {
     /// the keyboard. Nothing in it closes the keyboard: Return does, and so does dragging the form.
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TotalLine(words: "\(model.form.roundCount) \(model.form.roundCount == 1 ? "round" : "rounds")",
-                      plan: model.form.workout.expanded(), spoken: model.summary, id: "quick.summary")
             ForEach(model.messages, id: \.self) { message in
                 IssueLabel(message: message, id: "quick.issue")
             }
-            HStack(spacing: 10) {
-                Button {
-                    save(start: false)
-                } label: {
-                    WideLabel(title: "Save")
+            TotalAndButtons {
+                TotalLine(words: "\(model.form.roundCount) \(model.form.roundCount == 1 ? "round" : "rounds")",
+                          plan: model.form.workout.expanded(), spoken: model.summary, id: "quick.summary")
+                HStack(spacing: 10) {
+                    Button {
+                        save(start: false)
+                    } label: {
+                        WideLabel(title: "Save")
+                    }
+                    .buttonStyle(BlockButtonStyle(fill: Theme.surface.color, ink: Theme.text.color))
+                    .accessibilityIdentifier("quick.save")
+                    Button {
+                        save(start: true)
+                    } label: {
+                        WideLabel(title: "Save and start")
+                    }
+                    .buttonStyle(BlockButtonStyle.go)
+                    .accessibilityIdentifier("quick.saveAndStart")
                 }
-                .buttonStyle(BlockButtonStyle(fill: Theme.surface.color, ink: Theme.text.color))
-                .accessibilityIdentifier("quick.save")
-                Button {
-                    save(start: true)
-                } label: {
-                    WideLabel(title: "Save and start")
-                }
-                .buttonStyle(BlockButtonStyle.go)
-                .accessibilityIdentifier("quick.saveAndStart")
+                .disabled(model.hasEnded)
             }
-            .disabled(model.hasEnded)
         }
         .pinnedBar()
     }
