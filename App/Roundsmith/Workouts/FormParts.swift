@@ -379,6 +379,12 @@ struct ExerciseRows<Field: Hashable>: View {
                     .font(.title3)
                     .lineLimit(1...3)
                     .frame(minHeight: 44)
+                    .background {
+                        // A tap above or below the line of text still means the field.
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { focus.wrappedValue = field(row.id) }
+                    }
                     .autocorrectionDisabled()
                     .submitLabel(.next)
                     .focused(focus, equals: field(row.id))

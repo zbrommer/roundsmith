@@ -34,7 +34,7 @@ struct StepEditorView: View {
                     IssueLabel(message: message, id: "editor.issue")
                         .plainRow()
                 }
-                NamedField(title: "Name") {
+                NamedField(title: "Name", focus: { focus = .name }) {
                     // Left empty, the step is called by its kind: that is what the empty field shows.
                     TextField(form.kind.defaultName, text: $form.name)
                         .submitLabel(.done)
@@ -43,7 +43,7 @@ struct StepEditorView: View {
                         .accessibilityIdentifier("step.name")
                 }
                 .plainRow(top: 10)
-                NamedField(title: "Tip, shown while it runs") {
+                NamedField(title: "Tip, shown while it runs", focus: { focus = .tip }) {
                     TextField("Optional", text: $form.tip)
                         .submitLabel(.done)
                         .focused($focus, equals: .tip)
@@ -57,8 +57,9 @@ struct StepEditorView: View {
         .background(Theme.ground.color)
         .navigationTitle("Step")
         .navigationBarTitleDisplayMode(.inline)
-        // The step's colour goes up behind the bar, so the bar's own words are dark in dark mode too.
-        .toolbarBackground(.hidden, for: .navigationBar)
+        // The bar is in the step's colour too, and its own words are dark on it, in dark mode as well.
+        .toolbarBackground(StepPalette.color(for: form.kind), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.light, for: .navigationBar)
         .onChange(of: form) { _, changed in
             model.update(id, to: .step(changed.step))
