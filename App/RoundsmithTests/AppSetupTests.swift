@@ -23,6 +23,15 @@ struct AppSetupTests {
         #expect(TimeText.clock(-3) == "0:00")
     }
 
+    @Test func theCountdownIsSecondsAloneInTheLastMinute() {
+        #expect(TimeText.countdown(90) == "1:30")
+        #expect(TimeText.countdown(60) == "1:00")
+        #expect(TimeText.countdown(59) == "59")
+        #expect(TimeText.countdown(7) == "7")
+        #expect(TimeText.countdown(0) == "0")
+        #expect(TimeText.countdown(-3) == "0")
+    }
+
     @Test func everyStepKindHasItsOwnWord() {
         let words = Set(StepKind.allCases.map { StepPalette.label(for: $0) })
         #expect(words == ["WARM-UP", "WORK", "REST", "COOL-DOWN"])

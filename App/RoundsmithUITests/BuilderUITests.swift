@@ -103,7 +103,10 @@ final class BuilderUITests: RoundsmithUITestCase {
         mine.tap()
         let start = app.buttons["player.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "the player never opened")
-        XCTAssertEqual(app.staticTexts["player.kind"].label, "WARM-UP")
+        XCTAssertEqual(app.staticTexts["player.title"].label, "Morning")
+        XCTAssertEqual(app.staticTexts["player.total"].label, "0:25 in all")
+        XCTAssertTrue(wait(for: start, toMatch: "isEnabled == true"), "Start never became ready")
+        startAndPauseAtTheFirstStep(app)
         XCTAssertEqual(app.staticTexts["player.stepName"].label, "Warm-up")
         XCTAssertEqual(app.staticTexts["player.countdown"].label, "10 seconds left in this step")
         XCTAssertEqual(app.staticTexts["player.tip"].label, "Easy pace")
@@ -228,8 +231,10 @@ final class BuilderUITests: RoundsmithUITestCase {
         XCTAssertTrue(isAbove(renamed, app.buttons["workout.Week 2"]), "the edited workout lost its place")
         renamed.tap()
         XCTAssertTrue(app.buttons["player.start"].waitForExistence(timeout: 10), "the player never opened")
+        XCTAssertTrue(wait(for: app.buttons["player.start"], toMatch: "isEnabled == true"), "Start never became ready")
+        startAndPauseAtTheFirstStep(app)
         XCTAssertEqual(app.staticTexts["player.stepName"].label, "Arm circles", "the saved workout kept the old order")
-        app.buttons["player.close"].tap()
+        endWorkout(app)
         XCTAssertTrue(wait(for: renamed, toMatch: "isHittable == true"), "the list did not come back")
 
         // Edit again, change, Cancel, discard: nothing changed.

@@ -49,7 +49,10 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         app.buttons["quick.saveAndStart"].tap()
         let start = app.buttons["player.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "Save and start did not open the player")
-        XCTAssertEqual(app.staticTexts["player.kind"].label, "WORK")
+        XCTAssertEqual(app.staticTexts["player.total"].label, "2:45 in all")
+        XCTAssertTrue(wait(for: start, toMatch: "isEnabled == true"), "Start never became ready")
+        startAndPauseAtTheFirstStep(app)
+        XCTAssertEqual(app.staticTexts["player.kind"].label, "Work")
         XCTAssertEqual(app.staticTexts["player.stepName"].label, "Squat")
         XCTAssertEqual(app.staticTexts["player.round"].label, "Round 1 of 3")
         XCTAssertEqual(app.staticTexts["player.countdown"].label, "45 seconds left in this step")
@@ -57,7 +60,7 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         shoot(app, "12-quick-started")
 
         // It was saved, at the top of the list.
-        app.buttons["player.close"].tap()
+        endWorkout(app)
         let mine = app.buttons["workout.My workout"]
         XCTAssertTrue(mine.waitForExistence(timeout: 10), "the generated workout is not in the list")
         XCTAssertTrue(isAbove(mine, week1), "the generated workout is not at the top")

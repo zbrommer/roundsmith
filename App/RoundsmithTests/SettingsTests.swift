@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 import WorkoutCore
 @testable import Roundsmith
 
@@ -276,27 +277,57 @@ struct VoiceCatalogTests {
 
 @MainActor
 struct PaletteContrastTests {
-    @Test func whiteReadsOnEveryStepColour() {
-        for kind in StepKind.allCases.map(Optional.some) + [nil] {
-            let colour = StepPalette.rgb(for: kind)
-            // 4.5 to 1 is what text needs.
-            #expect(colour.contrastWithWhite >= 4.5, "white on \(String(describing: kind)) is \(colour.contrastWithWhite) to 1")
-            // The close button's cross sits on a darker circle, on the dimmed paused screen too. A glyph
-            // needs 3 to 1; these are well above it.
-            let backed = colour.under(black: StepPalette.closeButtonBacking)
-            let paused = colour.under(black: StepPalette.pausedDimming).under(black: StepPalette.closeButtonBacking)
-            #expect(backed.contrastWithWhite >= 4.5)
-            #expect(backed.contrastWithWhite > colour.contrastWithWhite)
-            #expect(paused.contrastWithWhite > backed.contrastWithWhite)
+    @Test func inkReadsOnEveryStepColourAndOnItsPaleOne() {
+        for kind in StepKind.allCases {
+            // 4.5 to 1 is what text needs. The text crosses both colours as the level sinks.
+            let full = StepPalette.rgb(for: kind).contrast(with: StepPalette.ink)
+            let pale = StepPalette.pale(for: kind).contrast(with: StepPalette.ink)
+            #expect(full >= 4.5, "ink on \(kind) is \(full) to 1")
+            #expect(pale >= 4.5, "ink on pale \(kind) is \(pale) to 1")
+        }
+    }
+
+    @Test func thePausedScreenReads() {
+        for ground in [StepPalette.ink, StepPalette.pausedLevel] {
+            #expect(StepPalette.white.contrast(with: ground) >= 4.5)
+            for kind in StepKind.allCases {
+                // The countdown and the Resume button in the step's colour: large, so 3 to 1 is enough.
+                #expect(StepPalette.rgb(for: kind).contrast(with: ground) >= 3)
+            }
         }
     }
 
     @Test func theContrastOfKnownColoursIsRight() {
-        #expect(abs(StepPalette.RGB(red: 0, green: 0, blue: 0).contrastWithWhite - 21) < 0.001)
-        #expect(abs(StepPalette.RGB(red: 1, green: 1, blue: 1).contrastWithWhite - 1) < 0.001)
-        // Mid grey #777777 is about 4.48 to 1 against white.
-        let grey = StepPalette.RGB(red: 119.0 / 255, green: 119.0 / 255, blue: 119.0 / 255)
-        #expect(abs(grey.contrastWithWhite - 4.48) < 0.01)
-        #expect(StepPalette.RGB(red: 0.5, green: 0.4, blue: 0.2).under(black: 0.5) == StepPalette.RGB(red: 0.25, green: 0.2, blue: 0.1))
+        #expect(abs(StepPalette.RGB(0x000000).contrast(with: StepPalette.white) - 21) < 0.001)
+        #expect(abs(StepPalette.white.contrast(with: StepPalette.white) - 1) < 0.001)
+        // Mid grey #777777 is about 4.48 to 1 against white, whichever of the two is asked.
+        #expect(abs(StepPalette.RGB(0x777777).contrast(with: StepPalette.white) - 4.48) < 0.01)
+        #expect(abs(StepPalette.white.contrast(with: StepPalette.RGB(0x777777)) - 4.48) < 0.01)
+        #expect(StepPalette.RGB(0xFF0033) == StepPalette.RGB(red: 1, green: 0, blue: 0.2))
+    }
+}
+
+@MainActor
+struct BigNumberTests {
+    private func width(_ text: String, _ font: UIFont) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    @Test func everyDigitIsAsWideAsEveryOther() {
+        let font = FigureFont.font(size: 100)
+        for digit in 0...9 {
+            #expect(abs(width("\(digit)", font) - width("0", font)) < 0.01, "\(digit) has a width of its own")
+        }
+        #expect(width("00", font) < width("00", .systemFont(ofSize: 100, weight: .black)), "the figures are not the narrow cut")
+    }
+
+    @Test func theSizeFillsTheRoomAndStaysInIt() {
+        for (text, room) in [("00", CGSize(width: 354, height: 420)), ("1:30", CGSize(width: 354, height: 420)),
+                             ("00", CGSize(width: 380, height: 150)), ("100:00", CGSize(width: 330, height: 400))] {
+            let font = FigureFont.font(size: FigureFont.size(fitting: text, in: room))
+            let used = max(width(text, font) / room.width, font.capHeight / room.height)
+            #expect(used <= 1 && used > 0.9, "\(text) in \(room) uses \(used) of it")
+        }
+        #expect(FigureFont.size(fitting: "00", in: .zero) == 1)
     }
 }

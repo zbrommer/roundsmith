@@ -2,9 +2,9 @@ import Foundation
 import SwiftUI
 import WorkoutCore
 
-/// The colour and the word for each kind of step. The word is always shown with the colour, so colour is
-/// never the only signal. Each colour has a contrast of at least 4.5 to 1 against white text (a unit test
-/// computes it).
+/// The app's colours: one bright colour for each kind of step, a pale one to go with it, and the dark ink
+/// of the icon that is written on both. The kind's word or the step's name is always shown with the
+/// colour, so colour is never the only signal. Unit tests compute every contrast the screens rely on.
 enum StepPalette {
     /// Red, green and blue from 0 to 1.
     nonisolated struct RGB: Sendable, Equatable {
@@ -12,10 +12,19 @@ enum StepPalette {
         let green: Double
         let blue: Double
 
-        /// This colour seen through a layer of black with this opacity.
-        func under(black opacity: Double) -> RGB {
-            let keep = 1 - min(max(opacity, 0), 1)
-            return RGB(red: red * keep, green: green * keep, blue: blue * keep)
+        init(red: Double, green: Double, blue: Double) {
+            self.red = red
+            self.green = green
+            self.blue = blue
+        }
+
+        /// `0xFF6B2B`
+        init(_ hex: Int) {
+            self.init(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+        }
+
+        var color: Color {
+            Color(red: red, green: green, blue: blue)
         }
 
         /// Relative luminance as WCAG defines it.
@@ -26,30 +35,42 @@ enum StepPalette {
             return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
         }
 
-        /// The contrast ratio of white on this colour, from 1 to 21.
-        var contrastWithWhite: Double {
-            1.05 / (luminance + 0.05)
+        /// The contrast ratio of two colours, from 1 to 21.
+        func contrast(with other: RGB) -> Double {
+            let lighter = max(luminance, other.luminance)
+            let darker = min(luminance, other.luminance)
+            return (lighter + 0.05) / (darker + 0.05)
         }
     }
 
-    /// How dark the paused player's layer of black is.
-    static let pausedDimming = 0.3
-    /// How dark the circle behind the close button is.
-    static let closeButtonBacking = 0.3
+    nonisolated static let white = RGB(0xFFFFFF)
+    /// The icon's charcoal: text on every step colour, and the ground of the paused and finished screens.
+    nonisolated static let ink = RGB(0x1E2329)
+    /// What is left of the step on the paused screen, on `ink`.
+    nonisolated static let pausedLevel = RGB(0x313943)
 
-    nonisolated static func rgb(for kind: StepKind?) -> RGB {
+    /// The colour of a kind of step.
+    nonisolated static func rgb(for kind: StepKind) -> RGB {
         switch kind {
-        case .warmUp: RGB(red: 0.66, green: 0.35, blue: 0.00)
-        case .work: RGB(red: 0.76, green: 0.25, blue: 0.05)
-        case .rest: RGB(red: 0.06, green: 0.46, blue: 0.43)
-        case .coolDown: RGB(red: 0.11, green: 0.31, blue: 0.85)
-        case nil: RGB(red: 0.12, green: 0.16, blue: 0.22)
+        case .warmUp: RGB(0xFFC53D)
+        case .work: RGB(0xFF6B2B)
+        case .rest: RGB(0x45D0B5)
+        case .coolDown: RGB(0x86B7FF)
         }
     }
 
-    static func color(for kind: StepKind?) -> Color {
-        let value = rgb(for: kind)
-        return Color(red: value.red, green: value.green, blue: value.blue)
+    /// The pale colour of a kind: the part of the screen the step has already used up.
+    nonisolated static func pale(for kind: StepKind) -> RGB {
+        switch kind {
+        case .warmUp: RGB(0xFFE3A0)
+        case .work: RGB(0xFFB48F)
+        case .rest: RGB(0xA9EADC)
+        case .coolDown: RGB(0xC9DFFF)
+        }
+    }
+
+    static func color(for kind: StepKind) -> Color {
+        rgb(for: kind).color
     }
 
     static func label(for kind: StepKind) -> String {
@@ -69,5 +90,11 @@ enum TimeText {
         let total = max(seconds, 0)
         let tail = total % 60
         return "\(total / 60):\(tail < 10 ? "0" : "")\(tail)"
+    }
+
+    /// The countdown: the seconds alone in the last minute ("45", "7"), so they can be as large as the
+    /// screen allows, and "1:30" above it.
+    static func countdown(_ seconds: Int) -> String {
+        seconds < 60 ? "\(max(seconds, 0))" : clock(seconds)
     }
 }

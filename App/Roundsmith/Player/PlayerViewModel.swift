@@ -46,6 +46,8 @@ final class PlayerViewModel {
     /// True when a call, Siri or the system paused the workout.
     private(set) var interrupted = false
     let title: String
+    /// The steps this player runs. They do not change while it is open.
+    let plan: ExpandedWorkout
 
     @ObservationIgnored private var engine: WorkoutEngine
     @ObservationIgnored private let clock: any WorkoutClock
@@ -96,6 +98,7 @@ final class PlayerViewModel {
         self.engine = engine
         self.state = engine.state
         self.title = engine.snapshot.plan.name
+        self.plan = engine.snapshot.plan
         self.clock = clock
         self.audio = audio
         self.haptics = haptics
@@ -106,6 +109,14 @@ final class PlayerViewModel {
         audio.onSignal = { [weak self] signal in
             self?.audioSignal(signal)
         }
+    }
+
+    /// How much of the current step is left at this moment, from 1 to 0. Read from the engine and the
+    /// clock, not from `state`, so a view that draws more often than `tick()` runs still moves evenly.
+    func stepFraction() -> Double {
+        let now = engine.state(at: clock.now)
+        guard let step = now.currentStep, step.seconds > 0 else { return 0 }
+        return min(max(now.stepRemaining / Double(step.seconds), 0), 1)
     }
 
     // MARK: Commands
