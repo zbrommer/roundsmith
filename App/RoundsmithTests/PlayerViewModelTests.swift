@@ -143,6 +143,23 @@ struct PlayerViewModelTests {
         #expect(haptics.played == [.stepStart])
     }
 
+    @Test func theLevelFollowsTheClockBetweenTicksAndStandsStillWhilePaused() {
+        let model = makeModel()
+        #expect(model.stepFraction() == 1)
+        model.start()
+        clock.advance(by: 4)
+        // No tick since: `state` still says the step is full, the level does not.
+        #expect(model.state.stepRemaining == 10)
+        #expect(abs(model.stepFraction() - 0.6) < 0.000_001)
+        model.pause()
+        clock.advance(by: 100)
+        #expect(abs(model.stepFraction() - 0.6) < 0.000_001)
+        model.skip()
+        #expect(model.stepFraction() == 1)
+        model.leave()
+        #expect(model.stepFraction() == 0)
+    }
+
     @Test func pauseEndsAudioAndResumeSchedulesFromTheNewEndDate() throws {
         let model = makeModel()
         model.start()

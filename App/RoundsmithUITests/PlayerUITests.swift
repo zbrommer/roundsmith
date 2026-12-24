@@ -80,6 +80,14 @@ final class PlayerUITests: XCTestCase {
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 
+    /// The word for the kind of step on screen. A step that is called by its kind ("Rest") shows it once,
+    /// as its name.
+    @MainActor
+    private func shownKind(_ app: XCUIApplication) -> String {
+        let kind = app.staticTexts["player.kind"]
+        return kind.exists ? kind.label : app.staticTexts["player.stepName"].label
+    }
+
     /// What VoiceOver, and so this test, reads for the countdown.
     private func left(_ seconds: Int) -> String {
         "\(seconds) seconds left in this step"
@@ -115,13 +123,13 @@ final class PlayerUITests: XCTestCase {
         let start = app.buttons["player.start"]
         XCTAssertTrue(start.waitForExistence(timeout: 10), "the player never opened")
         XCTAssertTrue(wait(for: start, toMatch: "isEnabled == true"), "Start never became ready")
-        let kind = app.staticTexts["player.kind"]
         let stepName = app.staticTexts["player.stepName"]
         let countdown = app.staticTexts["player.countdown"]
-        XCTAssertEqual(kind.label, "WARM-UP")
-        XCTAssertEqual(stepName.label, "March in place")
-        XCTAssertEqual(countdown.label, left(60))
-        XCTAssertEqual(app.staticTexts["player.next"].label, "Next: Arm circles")
+        XCTAssertEqual(app.staticTexts["player.title"].label, "Week 1")
+        XCTAssertEqual(app.staticTexts["player.total"].label, "21:30 in all")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "30 s work, 90 s rest")).firstMatch.exists,
+                      "the start screen does not say what the rounds are")
+        XCTAssertFalse(countdown.exists, "a countdown shows before Start")
         shoot(app, "02-ready")
 
         // Running: the countdown moves.
@@ -129,6 +137,9 @@ final class PlayerUITests: XCTestCase {
         let pauseResume = app.buttons["player.pauseResume"]
         XCTAssertTrue(pauseResume.waitForExistence(timeout: 5), "the controls never appeared")
         XCTAssertTrue(wait(for: countdown, toMatch: "label != %@", left(60)), "the countdown never moved")
+        XCTAssertEqual(shownKind(app), "Warm-up")
+        XCTAssertEqual(stepName.label, "March in place")
+        XCTAssertEqual(app.staticTexts["player.next"].label, "Next: Arm circles")
         shoot(app, "03-warm-up")
 
         // Paused: the countdown stands still.
@@ -142,36 +153,37 @@ final class PlayerUITests: XCTestCase {
         for _ in 0..<5 {
             skip.tap()
         }
-        XCTAssertEqual(kind.label, "WORK")
+        XCTAssertEqual(shownKind(app), "Work")
         XCTAssertEqual(stepName.label, "Fast march")
         XCTAssertEqual(app.staticTexts["player.round"].label, "Round 1 of 6")
         XCTAssertEqual(countdown.label, left(30))
         shoot(app, "04-work")
 
         skip.tap()
-        XCTAssertEqual(kind.label, "REST")
+        XCTAssertEqual(shownKind(app), "Rest")
         XCTAssertEqual(countdown.label, left(90))
         shoot(app, "05-rest")
 
         // On to the cool-down.
         var presses = 0
-        while kind.label != "COOL-DOWN", presses < 12 {
+        while shownKind(app) != "Cool-down", presses < 12 {
             skip.tap()
             presses += 1
         }
-        XCTAssertEqual(kind.label, "COOL-DOWN")
+        XCTAssertEqual(shownKind(app), "Cool-down")
         XCTAssertEqual(stepName.label, "Slow walk")
         shoot(app, "06-cool-down")
 
         // Back at the very start of a step goes to the step before it: the last work step.
         app.buttons["player.back"].tap()
-        XCTAssertEqual(kind.label, "WORK")
+        XCTAssertEqual(shownKind(app), "Work")
         XCTAssertEqual(app.staticTexts["player.round"].label, "Round 6 of 6")
         XCTAssertEqual(countdown.label, left(30))
 
         // Resume: the countdown moves again.
         pauseResume.tap()
         XCTAssertTrue(wait(for: countdown, toMatch: "label != %@", left(30)), "the countdown did not move after Resume")
+        shoot(app, "51-work-running")
 
         // Skip to the end: the last work step and five cool-down steps.
         let done = app.buttons["player.done"]
@@ -216,11 +228,14 @@ final class PlayerUITests: XCTestCase {
         let sound = app.staticTexts["player.sound"]
         XCTAssertTrue(sound.waitForExistence(timeout: 5), "the player does not say that sound is off")
         XCTAssertEqual(sound.label, "Sound is off in Settings")
-        assertLaidOut(app, control: "player.start", "large text, ready")
-        shoot(app, "47-player-large-text")
+        XCTAssertTrue(start.isHittable, "Start cannot be tapped at a large text size")
+        XCTAssertTrue(app.buttons["player.close"].isHittable, "the start screen cannot be closed at a large text size")
+        shoot(app, "52-ready-large-text")
         start.tap()
         let pauseResume = app.buttons["player.pauseResume"]
         XCTAssertTrue(pauseResume.waitForExistence(timeout: 5), "the controls never appeared")
+        assertLaidOut(app, control: "player.pauseResume", "large text, portrait")
+        shoot(app, "47-player-large-text")
 
         // On its side.
         XCUIDevice.shared.orientation = .landscapeLeft

@@ -251,6 +251,31 @@ class RoundsmithUITestCase: XCTestCase {
         return app
     }
 
+    /// Starts the workout on the player's start screen, pauses it and goes back to the full time of its
+    /// first step, so what the player says about that step can be read at leisure. Paused, a second Back goes
+    /// one step further back and Back on the first step starts it again, so three presses end there even
+    /// when a slow Mac let a short first step run out.
+    @MainActor
+    func startAndPauseAtTheFirstStep(_ app: XCUIApplication) {
+        app.buttons["player.start"].tap()
+        let pause = app.buttons["player.pauseResume"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 5), "Start did not start the workout")
+        pause.tap()
+        XCTAssertTrue(app.staticTexts["player.paused"].waitForExistence(timeout: 5), "Paused is not shown")
+        for _ in 0..<3 {
+            app.buttons["player.back"].tap()
+        }
+    }
+
+    /// Leaves a workout that has started: closing it asks first.
+    @MainActor
+    func endWorkout(_ app: XCUIApplication) {
+        app.buttons["player.close"].tap()
+        let confirm = app.buttons["End workout"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "closing did not ask first")
+        confirm.tap()
+    }
+
     @MainActor
     func openQuickGenerate(_ app: XCUIApplication) {
         addWorkout(app, entry: "Quick generate")

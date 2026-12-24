@@ -288,7 +288,7 @@ struct BlockSummary: View {
                     .foregroundStyle(Color.primary)
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 8) {
-                    chip(StepPalette.label(for: step.kind), color: StepPalette.color(for: step.kind))
+                    chip(StepPalette.label(for: step.kind), ink: StepPalette.ink, ground: StepPalette.rgb(for: step.kind))
                     Text(TimeText.clock(step.seconds))
                         .font(.subheadline)
                         .monospacedDigit()
@@ -301,7 +301,7 @@ struct BlockSummary: View {
                     .foregroundStyle(Color.primary)
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 8) {
-                    chip("REPEAT", color: StepPalette.color(for: nil))
+                    chip("REPEAT", ink: StepPalette.white, ground: StepPalette.pausedLevel)
                     Text(BuilderViewModel.total(of: block))
                         .font(.subheadline)
                         .monospacedDigit()
@@ -316,12 +316,12 @@ struct BlockSummary: View {
         }
     }
 
-    private func chip(_ word: String, color: Color) -> some View {
+    private func chip(_ word: String, ink: StepPalette.RGB, ground: StepPalette.RGB) -> some View {
         Text(word)
             .font(.caption.weight(.bold))
-            .foregroundStyle(Color.white)
+            .foregroundStyle(ink.color)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(color, in: Capsule())
+            .background(ground.color, in: Capsule())
     }
 }
