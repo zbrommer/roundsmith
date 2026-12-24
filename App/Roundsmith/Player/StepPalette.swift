@@ -2,8 +2,8 @@ import Foundation
 import SwiftUI
 import WorkoutCore
 
-/// The app's colours: one bright colour for each kind of step, a pale one to go with it, and the dark ink
-/// of the icon that is written on both. The kind's word or the step's name is always shown with the
+/// The app's colours: one bright colour for each kind of step, a pale one to go with it, and the charcoal
+/// ink that is written on both. The kind's word or the step's name is always shown with the
 /// colour, so colour is never the only signal. Unit tests compute every contrast the screens rely on.
 enum StepPalette {
     /// Red, green and blue from 0 to 1.
@@ -44,7 +44,7 @@ enum StepPalette {
     }
 
     nonisolated static let white = RGB(0xFFFFFF)
-    /// The icon's charcoal: text on every step colour, and the ground of the paused and finished screens.
+    /// Charcoal: text on every step colour, and the ground of the paused and finished screens.
     nonisolated static let ink = RGB(0x1E2329)
     /// What is left of the step on the paused screen, on `ink`.
     nonisolated static let pausedLevel = RGB(0x313943)
