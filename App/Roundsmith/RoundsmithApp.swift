@@ -46,7 +46,7 @@ final class AppRoot {
 
     @ObservationIgnored private let arguments: [String]
 
-    /// `arguments` matter in a Debug build only: a UI test uses them to ask for an error state
+    /// `arguments` matter in a Debug build only: a UI test uses them to ask for an error state or for dark
     /// (`UITestStates`). A Release build never reads them.
     init(
         open openStore: @escaping () -> StoreOpening = { StoreFactory.openForLaunch() },
@@ -68,6 +68,9 @@ final class AppRoot {
     /// that did not open once more; nothing else does anything.
     func sceneChanged(to phase: ScenePhase) {
         if phase == .active {
+            #if DEBUG
+            UITestStates.applyLook(arguments: arguments)
+            #endif
             retry()
         }
     }

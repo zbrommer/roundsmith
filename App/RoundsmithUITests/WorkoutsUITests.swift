@@ -284,19 +284,13 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         XCTAssertTrue(app.buttons["list.add"].isEnabled, "the list is back and a workout still cannot be added")
     }
 
-    /// The screens around the player with the phone in dark, for the pictures: every other test runs in light.
+    /// The screens around the player in dark, for the pictures: every other test runs in light.
     @MainActor
     func testTheScreensInDark() throws {
-        // The next test starts in light, whatever happens in this one.
-        addTeardownBlock {
-            await MainActor.run {
-                XCUIDevice.shared.appearance = .light
-            }
-        }
-        let app = launch()
+        let app = launch(staged: ["-RoundsmithDark"])
         let week1 = app.buttons["workout.Week 1"]
         XCTAssertTrue(week1.waitForExistence(timeout: 30), "the workout list never appeared")
-        XCTAssertTrue(turnDark(), "the workout list did not turn dark with the phone")
+        assertDark("the workout list")
         shoot(app, "60-dark-list")
 
         app.buttons["list.settings"].tap()
@@ -326,32 +320,17 @@ final class WorkoutsUITests: RoundsmithUITestCase {
         shoot(app, "64-dark-step-editor")
     }
 
-    /// Turns the phone dark and says whether the screen followed. The Simulator can drop a change asked for
-    /// while it is still busy, so it is asked again until the picture itself is dark.
-    @MainActor
-    private func turnDark() -> Bool {
-        for _ in 0..<4 {
-            XCUIDevice.shared.appearance = .dark
-            if waitForDark(seconds: 6) { return true }
-            XCUIDevice.shared.appearance = .light
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-        }
-        return false
-    }
-
-    @MainActor
-    private func waitForDark(seconds: TimeInterval) -> Bool {
-        let end = Date().addingTimeInterval(seconds)
-        repeat {
-            if let light = ScreenPicture.lightness(XCUIScreen.main.screenshot().image), light < 0.4 { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        } while Date() < end
-        return false
-    }
-
+    /// Measures the screen itself, so a picture named dark is dark.
     @MainActor
     private func assertDark(_ screen: String) {
-        XCTAssertTrue(waitForDark(seconds: 5), "\(screen) is light with the phone in dark")
+        let end = Date().addingTimeInterval(5)
+        var light: Double?
+        repeat {
+            light = ScreenPicture.lightness(XCUIScreen.main.screenshot().image)
+            if let light, light < 0.4 { return }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        } while Date() < end
+        XCTFail("\(screen) is not dark: its lightness is \(light.map { "\($0)" } ?? "not known")")
     }
 
     @MainActor

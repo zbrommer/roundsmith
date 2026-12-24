@@ -175,6 +175,8 @@ Debug builds accept two launch arguments for UI tests, both giving a store in me
 
 Three more Debug-only arguments stage an error state so a UI test can drive and photograph its screen (`App/Roundsmith/Workouts/UITestStates.swift`, compiled only `#if DEBUG`): `-RoundsmithStoreError` (the launch ends on the store error screen), `-RoundsmithUnreadableList` (the first read of the list fails; "Try again" reads it) and `-RoundsmithUnreadableRows` (two rows that cannot be read, one damaged and one from a newer version, at the top of the list). They are staged in front of the views, in `AppRoot` and in a `WorkoutStoring` wrapper around the real store; nothing is written into the store and the storage code does not know about them.
 
+`-RoundsmithDark` (same file, Debug only) turns the app's windows dark, for the dark screenshots. `testTheScreensInDark` measures the picture to be sure. It does not turn the phone itself dark: on the CI Simulator that was dropped after a run of other tests.
+
 ### Workout list and quick generate
 
 View models hold `StoredWorkout` values from `any WorkoutStoring` and read the list again after every change; no view sees a SwiftData object. A change that fails sets `errorMessage` (an alert) and leaves the list as it was. A list that cannot be read sets `loadError`: the screen then says "Your workouts could not be read" with "Try again", never "No workouts yet", and Quick generate is off until it reads again.

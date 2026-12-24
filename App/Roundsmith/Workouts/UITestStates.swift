@@ -1,10 +1,12 @@
 #if DEBUG
 import Foundation
+import UIKit
 import WorkoutCore
 
-/// Error states a UI test asks for with a launch argument, so the screens that show them can be driven
-/// and photographed. Debug builds only: this file compiles to nothing in a Release build, and the states
-/// are put in front of the views (at `AppRoot` and at the `WorkoutStoring` seam), never into the store.
+/// States a UI test asks for with a launch argument, so the screens that show them can be driven and
+/// photographed: errors, and dark. Debug builds only: this file compiles to nothing in a Release build,
+/// and the states are put in front of the views (at `AppRoot` and at the `WorkoutStoring` seam), never
+/// into the store.
 @MainActor
 enum UITestStates {
     /// The launch ends on the store error screen, as when the store file does not open.
@@ -14,9 +16,24 @@ enum UITestStates {
     /// The list starts with two rows that cannot be read: one damaged, one from a newer version.
     static let unreadableRowsArgument = "-RoundsmithUnreadableRows"
 
+    /// The app is dark whatever the phone is. The Simulator stops following a test that turns the whole
+    /// phone dark once it has run for a while.
+    static let darkArgument = "-RoundsmithDark"
+
     static let storeErrorDetail = "The file is not a Roundsmith store (staged for a test)."
     static let damagedName = "Old favourite"
     static let newerName = "From a newer version"
+
+    /// Turns the app's windows dark when the launch asked for it. Screens without a look of their own
+    /// follow the window, as they follow the phone.
+    static func applyLook(arguments: [String]) {
+        guard arguments.contains(darkArgument) else { return }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                window.overrideUserInterfaceStyle = .dark
+            }
+        }
+    }
 
     /// The store a view model gets instead of `base`, or nil when no argument asks for one.
     static func store(over base: any WorkoutStoring, arguments: [String]) -> (any WorkoutStoring)? {
