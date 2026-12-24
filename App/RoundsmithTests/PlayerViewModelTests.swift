@@ -151,9 +151,16 @@ struct PlayerViewModelTests {
         // No tick since: `state` still says the step is full, the level does not.
         #expect(model.state.stepRemaining == 10)
         #expect(abs(model.stepFraction() - 0.6) < 0.000_001)
+        // The step is over and no tick has shown the next one: empty, not the next step's full level.
+        clock.advance(by: 6.05)
+        #expect(model.state.currentStep?.name == "Warm")
+        #expect(model.stepFraction() == 0)
+        model.tick()
+        #expect(model.state.currentStep?.name == "A")
+        #expect(abs(model.stepFraction() - 19.95 / 20) < 0.000_001)
         model.pause()
         clock.advance(by: 100)
-        #expect(abs(model.stepFraction() - 0.6) < 0.000_001)
+        #expect(abs(model.stepFraction() - 19.95 / 20) < 0.000_001)
         model.skip()
         #expect(model.stepFraction() == 1)
         model.leave()
