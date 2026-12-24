@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 import WorkoutCore
@@ -334,6 +335,7 @@ struct ThemeContrastTests {
         let pairs: [(String, Theme.Pair, Theme.Pair)] = [
             ("text", Theme.text, Theme.ground), ("text on a field", Theme.text, Theme.surface),
             ("quiet", Theme.quiet, Theme.ground), ("quiet on a field", Theme.quiet, Theme.surface),
+            ("problem", Theme.problem, Theme.ground),
             ("main button", Theme.buttonText, Theme.button),
             ("rounds tile", Theme.Pair(light: StepPalette.white, dark: StepPalette.white), Theme.slate),
         ]
@@ -344,6 +346,24 @@ struct ThemeContrastTests {
         // A switch that is on, against the screen: 3 to 1 for a shape.
         #expect(Theme.switchOn.light.contrast(with: Theme.ground.light) >= 3)
         #expect(Theme.switchOn.dark.contrast(with: Theme.ground.dark) >= 3)
+    }
+
+    /// The ring of an open tile against the tile it is drawn on, 3 to 1 for a shape.
+    @Test func theOpenTileIsMarkedInLightAndInDark() {
+        func shown(_ colour: Color, _ style: UIUserInterfaceStyle) -> StepPalette.RGB {
+            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+            UIColor(colour).resolvedColor(with: UITraitCollection(userInterfaceStyle: style)).getRed(&red, green: &green, blue: &blue, alpha: nil)
+            return StepPalette.RGB(red: Double(red), green: Double(green), blue: Double(blue))
+        }
+        let tiles = RoundTiles(work: .constant(30), rest: .constant(30), rounds: .constant(3), exerciseCount: 1,
+                               id: "test", open: .constant(nil)).tiles
+        #expect(tiles.count == 3)
+        for tile in tiles {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let contrast = shown(tile.mark, style).contrast(with: shown(tile.ground, style))
+                #expect(contrast >= 3, "\(tile.title) is marked at \(contrast) to 1")
+            }
+        }
     }
 
     @Test func aColourFollowsThePhone() {

@@ -220,6 +220,10 @@ struct WheelTile: Identifiable {
     /// The smaller tiles of what a workout can do without.
     var small = false
 
+    /// The ring inside the edge of the open tile. It is in what the tile is written in, so it shows on every
+    /// tile: the screen's text colour would be lost on the dark Rounds tile.
+    var mark: Color { ink }
+
     /// What VoiceOver reads after the title: "1 min 30 sec", "No rest", "2 · one per exercise".
     var spoken: String {
         switch value {
@@ -309,7 +313,8 @@ struct WheelTiles: View {
             .overlay {
                 if isOpen {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(Theme.text.color, lineWidth: 3)
+                        .inset(by: 4)
+                        .strokeBorder(tile.mark, lineWidth: 3)
                 }
             }
         }
@@ -341,15 +346,19 @@ struct RoundTiles: View {
     let id: String
     @Binding var open: String?
 
-    var body: some View {
-        WheelTiles(tiles: [
+    var tiles: [WheelTile] {
+        [
             WheelTile(id: "\(id).work", title: "Work", value: .time($work, zeroText: nil),
                       ground: StepPalette.color(for: .work), ink: StepPalette.ink.color),
             WheelTile(id: "\(id).rest", title: "Rest", value: .time($rest, zeroText: "No rest"),
                       ground: StepPalette.color(for: .rest), ink: StepPalette.ink.color),
             WheelTile(id: "\(id).rounds", title: "Rounds", value: .rounds($rounds, exerciseCount: exerciseCount),
                       ground: Theme.slate.color, ink: StepPalette.white.color),
-        ], open: $open)
+        ]
+    }
+
+    var body: some View {
+        WheelTiles(tiles: tiles, open: $open)
     }
 }
 
@@ -470,7 +479,7 @@ struct IssueLabel: View {
     var body: some View {
         Label(message, systemImage: "exclamationmark.triangle.fill")
             .font(.subheadline)
-            .foregroundStyle(Color.red)
+            .foregroundStyle(Theme.problem.color)
             .accessibilityIdentifier(id)
     }
 }
