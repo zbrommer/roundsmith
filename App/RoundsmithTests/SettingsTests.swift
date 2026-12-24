@@ -1,4 +1,3 @@
-import CoreText
 import Foundation
 import Testing
 import UIKit
@@ -376,13 +375,28 @@ struct BigNumberTests {
     /// line box moved by `nudge`.
     @Test func theFiguresSitInTheMiddle() throws {
         let font = FigureFont.font(size: 200)
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "1", attributes: [.font: font]))
-        let drawn = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-        #expect(drawn.height > 100)
-        // Down from the top of the line box: the baseline is at the ascender, the digit stands on it.
-        let middleOfDigit = font.ascender - drawn.midY
-        let middleOfBox = (font.ascender - font.descender) / 2
-        #expect(abs(middleOfDigit + FigureFont.nudge(for: font) - middleOfBox) < 4)
+        let box = CGSize(width: 200, height: font.lineHeight.rounded(.up))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let picture = UIGraphicsImageRenderer(size: box, format: format).image { _ in
+            NSAttributedString(string: "1", attributes: [.font: font, .foregroundColor: UIColor.black]).draw(at: .zero)
+        }
+        // Drawn again into a canvas of known layout, one byte of ink for each pixel, the top row first.
+        let pixels = try #require(picture.cgImage)
+        let width = pixels.width
+        let canvas = try #require(CGContext(data: nil, width: width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        canvas.draw(pixels, in: CGRect(x: 0, y: 0, width: width, height: pixels.height))
+        let bytes = try #require(canvas.data).assumingMemoryBound(to: UInt8.self)
+        let inked = (0..<pixels.height).filter { row in
+            (0..<width).contains { bytes[(row * width + $0) * 4 + 3] > 127 }
+        }
+        let top = try #require(inked.first)
+        let bottom = try #require(inked.last)
+        #expect(bottom - top > 100, "the digit is \(bottom - top) high")
+        let middleOfDigit = CGFloat(top + bottom + 1) / 2
+        #expect(abs(middleOfDigit + FigureFont.nudge(for: font) - font.lineHeight / 2) < 4)
     }
 
     @Test func theFiguresAreTheNarrowCut() {
